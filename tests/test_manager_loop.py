@@ -1,5 +1,7 @@
 import json
+import os
 import sys
+import time
 
 from core import config
 from core.manager_loop import (Chats, Cycle, ManagerLoop, attach_reply_context, build_prompt,
@@ -27,8 +29,16 @@ def test_stop_detection():
 
 def test_reply_context_attached():
     msgs = attach_reply_context([msg(1, reply_to_message_id=50), msg(2)],
-                                lambda mid: {"sender_name": "Bot", "content": f"orig {mid}"})
+                                lambda mid, chat: {"sender_name": "Bot", "content": f"orig {mid}"})
     assert msgs[0]["_reply_to"]["content"] == "orig 50" and "_reply_to" not in msgs[1]
+
+
+def test_reply_context_scoped_to_chat():
+    """Message ids are per chat: the lookup must get the replying message's chat (audit #13)."""
+    rows = {(50, 111): "personal 50", (50, -5): "group 50"}
+    msgs = attach_reply_context([msg(1, -5, reply_to_message_id=50), msg(2, 111, reply_to_message_id=50)],
+                                lambda mid, chat: {"content": rows[(mid, chat)]})
+    assert [m["_reply_to"]["content"] for m in msgs] == ["group 50", "personal 50"]
 
 
 def test_drop_noise():
@@ -98,7 +108,7 @@ class FakeBridge:
         self._pending = pending
         self.marked, self.sent, self.tags = [], [], []
 
-    def pending(self, limit=50):
+    def pending(self, limit=50, after_id=0):
         out, self._pending = self._pending, []
         return out
 
@@ -108,7 +118,7 @@ class FakeBridge:
     def recent(self, limit=40):
         return []
 
-    def message(self, mid):
+    def message(self, mid, chat_id=None):
         return None
 
     def set_tag(self, tag):
@@ -150,3 +160,102 @@ def test_channel_filter_uses_loop_guard(tmp_path, monkeypatch):
     peer = [msg(i, -5, "🏠 @other_bot: @your_bot ping") for i in range(4)]
     out = loop.channel_filter(peer)
     assert len(out) == 2  # streak includes the current post: 3rd bot post in a row is dropped
+
+
+# --- run_agent runtime: heartbeat, timeout, /stop, pid file (audit #9, #10, #22, #24) ---
+
+SPAWNER = (
+    "import subprocess, sys, time; "
+    "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+    "open(sys.argv[1], 'w').write(str(c.pid)); time.sleep(60)"
+)
+
+
+def make_loop(tmp_path, monkeypatch, bridge, *, timeout=0, cmd=None):
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "111")
+    cfg = json.loads(json.dumps(config.load(config.REPO_ROOT / "config.example.yaml")))
+    cfg.update(workspace=str(tmp_path), state_dir=str(tmp_path / "state"), log_dir=str(tmp_path / "logs"))
+    fake = cmd or f"{sys.executable} -c {json.dumps(SPAWNER)} {tmp_path / 'child.pid'}"
+    cfg["backends"]["fake"] = {"first": fake, "continue": fake}
+    cfg["manager"].update(backend="fake", model="m", agent_timeout_s=timeout, pointer_threshold=10_000_000)
+    loop = ManagerLoop(cfg, bridge=bridge)
+    loop.STOP_CHECK_S = 0.5
+    return loop
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # a killed child of an exited parent may linger as a zombie until reaped by init
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().split(")")[-1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+def wait_for(path, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if path.exists() and path.read_text():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never written")
+
+
+def test_default_timeout_is_on():
+    cfg = config.load(config.REPO_ROOT / "config.example.yaml")
+    assert cfg["manager"]["agent_timeout_s"] > 0
+
+
+def test_timeout_kills_whole_process_group(tmp_path, monkeypatch):
+    bridge = FakeBridge([])
+    loop = make_loop(tmp_path, monkeypatch, bridge, timeout=2)
+    code, _ = loop.run_agent("first", "hi")
+    assert code == 124 and "timed out" in bridge.sent[-1]
+    child = int((tmp_path / "child.pid").read_text())
+    time.sleep(0.2)
+    assert not alive(child)  # the CLI's tool children die with it
+    assert not loop.paths.pid.exists()
+
+
+def test_heartbeat_ticks_while_agent_runs(tmp_path, monkeypatch):
+    loop = make_loop(tmp_path, monkeypatch, FakeBridge([]),
+                     cmd=f"{sys.executable} -c \"import time; time.sleep(2)\"")
+    beats = []
+    monkeypatch.setattr(loop, "beat", lambda: beats.append(time.monotonic()))
+    assert loop.run_agent("first", "hi")[0] == 0
+    assert len(beats) >= 3 and max(b - a for a, b in zip(beats, beats[1:])) < 1.5
+
+
+class StopBridge(FakeBridge):
+    """12 rows in the current batch stay unaddressed while the agent runs; a /stop arrives after."""
+
+    def __init__(self):
+        super().__init__([])
+        self.rows = [msg(i, text=f"m{i}") for i in range(1, 13)]
+        self.stop_after = time.monotonic() + 1
+
+    def pending(self, limit=50, after_id=0):
+        rows = self.rows + ([msg(13, text="/stop")] if time.monotonic() > self.stop_after else [])
+        return [r for r in rows if r["id"] > after_id][:limit]
+
+
+def test_stop_seen_behind_a_full_batch(tmp_path, monkeypatch):
+    bridge = StopBridge()
+    loop = make_loop(tmp_path, monkeypatch, bridge, timeout=30)
+    code, _ = loop.run_agent("first", "hi", after_id=12)
+    assert code == 130 and bridge.marked == [13] and "Stopped" in bridge.sent[-1]
+    wait_for(tmp_path / "child.pid")
+    time.sleep(0.2)
+    assert not alive(int((tmp_path / "child.pid").read_text()))
+    assert not loop.paths.pid.exists()
+
+
+def test_bare_stop_does_not_invoke(tmp_path, monkeypatch):
+    bridge = FakeBridge([msg(1, text="stop")])
+    loop = make_loop(tmp_path, monkeypatch, bridge)
+    assert loop.tick() is False
+    assert bridge.marked == [1] and bridge.tags == []  # consumed, agent never ran

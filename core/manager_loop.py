@@ -21,7 +21,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -46,7 +45,7 @@ EXIT_PING_RE = re.compile(r"[✅❌]\s*\[.+\]\s+.+exited\s+\d+")
 
 class Bridge:
     def __init__(self, url: str, transport: httpx.BaseTransport | None = None):
-        self.http = httpx.Client(base_url=url, timeout=30, transport=transport)
+        self.http = httpx.Client(base_url=url, timeout=30, transport=transport, headers=config.bridge_headers())
 
     def _get(self, path: str, **params) -> list | dict:
         try:
@@ -66,8 +65,8 @@ class Bridge:
             log.error(f"bridge POST {path} failed: {e}")
             return {}
 
-    def pending(self, limit: int = 50) -> list[dict]:
-        return self._get("/api/messages/pending", limit=limit)
+    def pending(self, limit: int = 50, after_id: int = 0) -> list[dict]:
+        return self._get("/api/messages/pending", limit=limit, after_id=after_id)
 
     def mark(self, row_ids: list[int]) -> None:
         if row_ids:
@@ -76,8 +75,9 @@ class Bridge:
     def recent(self, limit: int = 40) -> list[dict]:
         return self._get("/api/messages", limit=limit)
 
-    def message(self, message_id: int) -> dict | None:
-        rows = self._get("/api/messages", message_id=message_id, limit=1)
+    def message(self, message_id: int, chat_id: int | None = None) -> dict | None:
+        params = {"message_id": message_id, "limit": 1, **({"chat_id": chat_id} if chat_id is not None else {})}
+        rows = self._get("/api/messages", **params)
         return rows[0] if rows else None
 
     def set_tag(self, tag: str) -> None:
@@ -119,15 +119,20 @@ def filter_actionable(msgs: list[dict], chats: Chats) -> list[dict]:
     return out
 
 
+def is_stop(m: dict) -> bool:
+    return (m.get("content") or "").strip().lower() in STOP_WORDS
+
+
 def stop_requested(msgs: list[dict]) -> list[int]:
-    return [m["id"] for m in msgs if (m.get("content") or "").strip().lower() in STOP_WORDS]
+    return [m["id"] for m in msgs if is_stop(m)]
 
 
 def attach_reply_context(msgs: list[dict], lookup) -> list[dict]:
-    """Inline the text of a replied-to message so the agent doesn't have to guess."""
+    """Inline the text of a replied-to message so the agent doesn't have to guess.
+    `lookup(message_id, chat_id)`: Telegram message ids are only unique per chat."""
     for m in msgs:
         rid = m.get("reply_to_message_id")
-        if rid and (orig := lookup(rid)):
+        if rid and (orig := lookup(rid, m.get("chat_id"))):
             m["_reply_to"] = {"sender": orig.get("sender_name"), "content": orig.get("content"),
                               "file_path": orig.get("file_path")}
     return msgs
@@ -241,8 +246,7 @@ class ManagerLoop:
         self.cfg = cfg
         self.backup = backup
         m = cfg.get("manager", {})
-        port = config.get("backup.port" if backup else "bridge.port", cfg=cfg)
-        url = f"http://127.0.0.1:{port}" if backup else os.environ.get("TELEGRAM_BRIDGE_URL", f"http://127.0.0.1:{port}")
+        url = config.bridge_url(backup, cfg)
         self.bridge_url = url
         self.bridge = bridge or Bridge(url)
         self.paths = Paths(config.path("state_dir", "state", cfg), "_backup" if backup else "")
@@ -252,7 +256,7 @@ class ManagerLoop:
         self.model = m.get("model", "opus")
         self.tag = f"{self.backend_name}:{self.model}"
         self.poll = float(m.get("poll_interval_s", 5))
-        self.timeout = float(m.get("agent_timeout_s", 0))
+        self.timeout = float(m.get("agent_timeout_s", 3600))
         self.threshold = int(m.get("pointer_threshold", 2048))
         self.nudges = list(m.get("nudges", []))
         self.max_invocations = int(m.get("max_invocations_before_restart", 0))
@@ -318,7 +322,12 @@ class ManagerLoop:
 
     # -- agent invocation ------------------------------------------------------
 
-    def run_agent(self, mode: str, prompt: str) -> tuple[int, str]:
+    STOP_CHECK_S = 3.0
+
+    def run_agent(self, mode: str, prompt: str, after_id: int = 0) -> tuple[int, str]:
+        """Run the CLI to completion, a /stop, or the timeout. `after_id` is the highest row
+        id in the batch being handled: /stop is looked for only among newer messages, so a
+        full batch of older ones can't hide it."""
         cmd = render_command(self.backend[mode], prompt=pointer_prompt(prompt, self.threshold, self.paths.prompts),
                              model=self.model, workspace=str(self.workspace))
         self.bridge.set_tag(self.tag)
@@ -329,19 +338,27 @@ class ManagerLoop:
             proc = subprocess.Popen(cmd, cwd=self.workspace, stdout=out, stderr=subprocess.STDOUT,
                                     start_new_session=True, env={**os.environ, "TELEGRAM_BRIDGE_URL": self.bridge_url})
             self.paths.pid.write_text(str(proc.pid))
-            start = time.monotonic()
-            while proc.poll() is None:
-                time.sleep(1)
-                if int(time.monotonic() - start) % 3 == 0 and (ids := stop_requested(self.bridge.pending(10))):
-                    self.kill(proc)
-                    self.bridge.mark(ids)
-                    self.bridge.notify(f"[{self.system_tag}] Stopped. Send a message to continue.")
-                    return 130, ""
-                if self.timeout and time.monotonic() - start > self.timeout:
-                    self.kill(proc)
-                    self.bridge.notify(f"[{self.system_tag}] Agent timed out after {self.timeout:.0f}s.")
-                    return 124, ""
-        self.paths.pid.unlink(missing_ok=True)
+            try:
+                start = time.monotonic()
+                next_stop_check = start + self.STOP_CHECK_S
+                while proc.poll() is None:
+                    # heartbeat from the waiting thread: a hung loop goes stale, a busy agent doesn't
+                    self.beat()
+                    time.sleep(0.5)
+                    now = time.monotonic()
+                    if now >= next_stop_check:
+                        next_stop_check = now + self.STOP_CHECK_S
+                        if ids := stop_requested(self.bridge.pending(50, after_id=after_id)):
+                            self.kill(proc)
+                            self.bridge.mark(ids)
+                            self.bridge.notify(f"[{self.system_tag}] Stopped. Send a message to continue.")
+                            return 130, ""
+                    if self.timeout and now - start > self.timeout:
+                        self.kill(proc)
+                        self.bridge.notify(f"[{self.system_tag}] Agent timed out after {self.timeout:.0f}s.")
+                        return 124, ""
+            finally:
+                self.paths.pid.unlink(missing_ok=True)
         return proc.returncode, self.stream_log.read_text(errors="replace")
 
     @staticmethod
@@ -371,10 +388,10 @@ class ManagerLoop:
 
     # -- main loop -------------------------------------------------------------
 
-    def heartbeat(self) -> None:
-        while True:
-            self.paths.heartbeat.touch()
-            time.sleep(2)
+    def beat(self) -> None:
+        """Touched from the main loop and the run_agent wait loop, never from a side
+        thread: if the loop itself hangs, the heartbeat goes stale and the watchdog acts."""
+        self.paths.heartbeat.touch()
 
     def restart(self, reason: str) -> None:
         log.info(f"restarting: {reason}")
@@ -387,6 +404,8 @@ class ManagerLoop:
             return False
         row_ids = [m["id"] for m in pending]
         actionable = (self.channel_filter or (lambda m: filter_actionable(m, self.chats)))(pending)
+        # a /stop with no agent running has nothing to stop: consume it, don't invoke on it
+        actionable = [m for m in actionable if not is_stop(m)]
         if not actionable:
             self.bridge.mark(row_ids)
             return False
@@ -400,7 +419,7 @@ class ManagerLoop:
             system=self.system_prompt.read_text() if mode == "first" else "",
             context=context,
             nudges=self.nudges, cycle_note=cycle_nudge(self.cycle, self.paths.handoff))
-        code, output = self.run_agent(mode, prompt)
+        code, output = self.run_agent(mode, prompt, after_id=max(row_ids))
         self.bridge.mark(row_ids)  # after the run: a crash mid-run re-delivers the messages
         if code not in (0, 130):
             self.handle_failure(code, output)
@@ -409,12 +428,15 @@ class ManagerLoop:
         return True
 
     def run(self) -> None:
-        threading.Thread(target=self.heartbeat, daemon=True).start()
+        self.beat()
         self.paths.restart.unlink(missing_ok=True)
         self.bridge.set_tag(self.tag)
         self.bridge.notify(f"[{self.system_tag}] Manager loop live ({self.tag}, {self.cycle.size}-message windows).")
         log.info(f"loop up: bridge={self.bridge_url} workspace={self.workspace}")
         while True:
+            self.beat()
+            # checked between invocations only: the agent usually writes the sentinel
+            # itself mid-run, and killing it there would lose its reply
             if self.paths.restart.exists():
                 self.paths.restart.unlink()
                 self.restart("restart sentinel")
