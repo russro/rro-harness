@@ -231,7 +231,8 @@ remote_worker:                   # harnesses/remote_worker; host/url from hosts.
   ledger: data/remote_worker/jobs.jsonl
   results_dir: data/remote_worker/results
   poll_interval_s: 60            # `rworker watch`
-  # Whole-command globs that run without asking. Compound commands (; && | > $()) never match.
+  # Whole-command globs that run without asking. Compound commands (; && | > $() newline)
+  # and ".." path components never match.
   allowlist:
     - "uv run python scripts/*"
     - "uv run pytest*"
@@ -240,7 +241,7 @@ remote_worker:                   # harnesses/remote_worker; host/url from hosts.
     - "du -sh *"
     - "ls *"
     - "git status*"
-    - "git log*"
+    - "git log --oneline*"           # --output=FILE is on the built-in denylist
   # denylist: [...]              # regexes; omit to use the built-in list (rm -rf, sudo, git push, ...)
 
 semantic_retrieval:

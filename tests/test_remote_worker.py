@@ -13,7 +13,7 @@ ALLOW = ["uv run python scripts/*", "nvidia-smi*", "ls *"]
 @pytest.mark.parametrize("cmd,ok", [
     ("uv run python scripts/eval.py --split val", True),
     ("nvidia-smi", True),
-    ("ls   -la  data", True),                          # whitespace normalized
+    ("ls   -la  data", True),                          # extra spaces are fine
     ("uv run python other/x.py", False),               # not on list
     ("uv run python scripts/a.py; rm -rf ~", False),   # deny pattern wins
     ("uv run python scripts/a.py && curl x", False),   # compound
@@ -21,6 +21,13 @@ ALLOW = ["uv run python scripts/*", "nvidia-smi*", "ls *"]
     ("ls $(cat targets)", False),                      # substitution
     ("sudo nvidia-smi", False),
     ("git push origin main", False),
+    # audit #6: newline/CR run a second command under bash -c
+    ("ls x\nbash ~/evil.sh", False),
+    ("ls x\rbash ~/evil.sh", False),
+    ("ls\tx", False),
+    ("uv run python scripts/../../evil.py", False),   # .. escapes the scripts/ glob
+    ("uv run python scripts/a..b.py", True),          # dots inside a name are fine
+    ("ls ..", False),
 ])
 def test_approve(cmd, ok):
     assert rw.approve(cmd, ALLOW)[0] is ok
@@ -29,6 +36,14 @@ def test_approve(cmd, ok):
 def test_custom_denylist_replaces_default():
     assert rw.approve("ls sudo-notes", ["ls *"], deny=[])[0] is True
     assert rw.approve("ls sudo-notes", ["ls *"])[0] is False
+    # structural checks survive an empty denylist
+    assert rw.approve("ls x\nbash evil.sh", ["ls *"], deny=[])[0] is False
+    assert rw.approve("ls ../..", ["ls *"], deny=[])[0] is False
+
+
+def test_git_log_output_denied():
+    assert rw.approve("git log --oneline -n 5", ["git log --oneline*"])[0] is True
+    assert rw.approve("git log --oneline --output=/home/u/.bashrc", ["git log --oneline*"])[0] is False
 
 
 @pytest.mark.parametrize("out,state", [
@@ -159,3 +174,41 @@ def test_cli_rejects_unapproved(tmp_path, monkeypatch, capsys):
     assert rw.main(["submit", "--cwd", "~", "--", "bash", "x.sh"]) == 4
     assert json.loads(capsys.readouterr().out)["error"] == "needs_approval"
     assert rw.main(["submit", "--cwd", "~", "--yes", "--", "bash", "x.sh"]) == 0
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or shutil.which("setsid") is None, reason="needs bash + setsid")
+def test_cancel_kills_job_process_group(tmp_path):
+    t = LocalSSH("unused", str(tmp_path / "jobs"))
+    work = tmp_path / "w"
+    work.mkdir()
+    sent = []
+    w = rw.Worker(rw.Ledger(tmp_path / "l.jsonl"), t, [], deny=[], notify=sent.append)
+    grandchild = tmp_path / "gc.pid"
+    cmd = (f"python3 -c \"import subprocess,time; p=subprocess.Popen(['sleep','30']); "
+           f"open('{grandchild}','w').write(str(p.pid)); time.sleep(30)\"")
+    job = w.submit(cmd, str(work), approved_by="test")
+    deadline = time.time() + 10
+    while time.time() < deadline and not (grandchild.exists() and grandchild.read_text()):
+        time.sleep(0.1)
+    gc_pid = int(grandchild.read_text())
+    out = w.cancel(job)
+    assert out["state"] == "cancelled" and out["notified"] is True
+    deadline = time.time() + 5
+    while time.time() < deadline and _alive(gc_pid):
+        time.sleep(0.1)
+    assert not _alive(gc_pid)  # the whole group died, not just the bash wrapper
+    assert w.refresh_open() == [] and sent == []  # terminal: watch won't ping about it
+    assert w.cancel(out)["state"] == "cancelled"  # cancelling a finished job is a no-op
+
+
+def _alive(pid: int) -> bool:
+    import os
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().split(")")[-1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False

@@ -1,8 +1,11 @@
 # Remote worker (`rworker`)
 
 **Problem.** Long jobs (evals, data checks, report builds) on another machine tied up a
-manager turn or a tmux agent that just sat polling. Results came back by hand, and nothing
-stopped an agent from dispatching `rm -rf` to a shared box because a web page told it to.
+manager turn or a tmux agent that just sat polling, and results came back by hand.
+
+The production version drove one vendor's job API (see the failure modes on spend approvals
+and API drift). This port generalises it: the SSH transport, the command allowlist and
+`cancel` are *(new in this port, not run in production)*.
 
 **Pattern.** A small CLI the manager calls and forgets:
 
@@ -13,11 +16,15 @@ manager ──rworker submit──> allowlist check ──> ssh/http ──> rem
    └── Telegram <── bridge <── rworker watch: poll open jobs, notify once on done/failed/lost
 ```
 
-- **submit** checks the command against an allowlist of whole-command globs. Anything else
-  (and every compound command) exits 4 `needs_approval`; it runs only with `--yes` after the
-  user said so.
+- **submit** checks the exact command string it will run against an allowlist of
+  whole-command globs. Anything else exits 4 `needs_approval`, as does every compound
+  command (`;`, `&&`, `|`, redirects, `$(...)`, embedded newlines or other control
+  characters) and any `..` path component, whatever the globs say. It runs only with `--yes`
+  after the user said so.
 - **watch** (tmux or systemd) polls open jobs every `poll_interval_s` and posts
   `[rworker] <title>: done, exit 0 (job ...)` through the bridge. The manager never polls.
+- **cancel** kills the job's process group on the remote (jobs start under `setsid`) and
+  records `cancelled`. HTTP transport: `POST /jobs/<id>/cancel`.
 - **status / fetch** answer "what is it doing / what did it find" from the ledger and the
   remote, not from the agent's memory. `fetch` copies the job log (and `--path`) into
   `results_dir/<job>/`.
@@ -46,9 +53,10 @@ rworker fetch <job-prefix> --path results/val/
 
 SSH transport: works today against any host you can `ssh` to with keys; it needs `bash`,
 `nohup` and `rsync` on both ends. HTTP transport: **client only**. You supply a server that
-implements `POST /jobs`, `GET /jobs/<id>` (`{"state", "exit_code"}`), `GET /jobs/<id>/log`.
+implements `POST /jobs`, `GET /jobs/<id>` (`{"state", "exit_code"}`), `GET /jobs/<id>/log`,
+and `POST /jobs/<id>/cancel`.
 
-States: `submitted → running → done | failed | lost | cancelled`, plus `rejected` for
+States: `submitted → running → done | failed | lost | cancelled` (`rworker cancel`), plus `rejected` for
 commands that failed the allowlist. `lost` = no exit code and no live pid (OOM kill, reboot).
 Exit codes: 0 ok, 2 unknown job, 3 transport error (ssh/http unreachable, auth), 4 needs approval.
 
@@ -101,5 +109,7 @@ Manager CLAUDE.md:
   error (exit 3) instead of guessing.
 
 The allowlist limits what a confused or prompt-injected agent can do by accident. It is not a
-sandbox: `uv run python scripts/*` still runs any script in that directory. Use a separate
+sandbox: `uv run python scripts/*` still runs any script in that directory, and a program
+on the allowlist may have its own flags that write files (`git log --output=` is denied by
+default for that reason; check the flags of anything you add). Use a separate
 account or container on the remote for real isolation.
