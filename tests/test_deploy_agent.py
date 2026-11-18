@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -107,7 +108,7 @@ def test_deploy_end_to_end(tmp_path):
     cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True))
 
     env = {k: v for k, v in os.environ.items() if not k.startswith(("RROH_", "TMUX"))}
-    env.update(RROH_CONFIG=str(cfg_path), TMUX_TMPDIR=str(tmp_path),
+    env.update(RROH_CONFIG=str(cfg_path), TMUX_TMPDIR=str(tmp_path), RROH_ENV_FILE=str(tmp_path / "no.env"),
                TELEGRAM_BRIDGE_URL=f"http://127.0.0.1:{port}")
     run = lambda *a: subprocess.run(["bash", str(SCRIPT), *a], env=env,  # noqa: E731
                                     capture_output=True, text=True, timeout=120)
@@ -126,8 +127,7 @@ def test_deploy_end_to_end(tmp_path):
             time.sleep(0.5)
         assert (sdir / "exit_code").read_text().strip() == "3"
         time.sleep(1)
-        if not (ROOT / ".env").exists():  # a local .env would redirect the bridge URL
-            assert any("❌" in m and "exited 3" in m for m in _Sink.messages), _Sink.messages
+        assert any("❌" in m and "exited 3" in m for m in _Sink.messages), _Sink.messages
 
         assert run("deploy", "proj", "dev", "again").stdout.strip() == "agt-proj-dev-2"
         st = run("status", name)
@@ -136,3 +136,30 @@ def test_deploy_end_to_end(tmp_path):
     finally:
         subprocess.run(["tmux", "kill-server"], env=env, capture_output=True)
         server.shutdown()
+
+
+@pytest.mark.skipif(not shutil.which("setsid"), reason="needs setsid")
+@pytest.mark.parametrize("sig,rc", [(signal.SIGHUP, 129), (signal.SIGTERM, 143)])
+def test_killed_agent_reports_failure(tmp_path, sig, rc):
+    """tmux kill-session sends SIGHUP; the exit ping must say ❌ 129, not ✅ 0 (audit #25)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "curl").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@" >> "$FAKE_LOG"\n')
+    (bindir / "curl").chmod(0o755)
+    sdir = tmp_path / "sess"
+    sdir.mkdir()
+    cfg = yaml.safe_load(Path(os.environ["RROH_CONFIG"]).read_text())
+    cfg["deploy"].update(launch_prefix="none", notify_start=False)
+    (tmp_path / "c.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True))
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_LOG": str(tmp_path / "curl.log"),
+           "RROH_CONFIG": str(tmp_path / "c.yaml")}
+    env.pop("RROH_CONFIG_LOADED", None)
+    subprocess.run(["bash", "-c", f'source {SCRIPT}; write_run_script {sdir}/run.sh {sdir} "[dev — p]" "sleep 30"'],
+                   env=env, check=True, timeout=60)
+    proc = subprocess.Popen(["bash", str(sdir / "run.sh")], env=env, start_new_session=True)
+    time.sleep(1.5)  # past lib.sh's config load, into `sleep 30`
+    os.killpg(proc.pid, sig)
+    proc.wait(timeout=20)
+    assert (sdir / "exit_code").read_text().strip() == str(rc)
+    sent = (tmp_path / "curl.log").read_text()
+    assert f"agent exited {rc}" in sent and "\\u274c" in sent and "\\u2705" not in sent  # ❌ not ✅ (JSON-escaped)

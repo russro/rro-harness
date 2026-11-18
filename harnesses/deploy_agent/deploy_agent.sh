@@ -37,7 +37,9 @@ pane_state() {  # → running | idle | gone
 
 # write_run_script <out.sh> <session_dir> <label> <command...>
 # The EXIT trap is the exit notifier: it fires on normal exit, crash, and SIGHUP/SIGTERM
-# (tmux kill-session), and reports exit code, duration and the output tail.
+# (tmux kill-session), and reports exit code, duration and the output tail. Signals get
+# their own traps that set 128+n: under SIGHUP `$?` in the EXIT trap can be 0, which
+# reported a killed agent as ✅.
 write_run_script() {
     local out="$1" sdir="$2" label="$3" cmd="$4"
     local tail_n="${RROH_DEPLOY_EXIT_TAIL:-15}" start_ping=0 name prefix
@@ -59,8 +61,10 @@ write_run_script() {
         printf 'export RROH_AGENT_NAME=%q\n' "$name"
         cat <<'EOF'
 START=$(date +%s)
+_SIG_RC=""
 _on_exit() {
     local rc=$? dur icon tail
+    [ -n "$_SIG_RC" ] && rc=$_SIG_RC
     dur=$(( $(date +%s) - START ))
     echo "$rc" > "$SDIR/exit_code"
     sleep 1   # let pipe-pane flush
@@ -69,6 +73,9 @@ _on_exit() {
     rroh_notify "$icon $LABEL agent exited $rc ($((dur/60))m $((dur%60))s). Changelog in the project's changelogs/.
 $( [ "$rc" -ne 0 ] && printf 'Last lines:\n%s' "$tail" )"
 }
+trap '_SIG_RC=129; exit 129' HUP
+trap '_SIG_RC=130; exit 130' INT
+trap '_SIG_RC=143; exit 143' TERM
 trap _on_exit EXIT
 EOF
         [ "$start_ping" = 1 ] && echo 'rroh_notify "🚀 $LABEL started (tmux '"$name"')"'
@@ -161,6 +168,9 @@ cmd_status() {
         printf '%-40s %-8s last_exit=%s\n' "$s" "$(pane_state "$s")" "$rc"
     done
 }
+
+# sourced (tests): define the functions only
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 case "${1:-}" in
     deploy)   shift; cmd_deploy "$@" ;;
