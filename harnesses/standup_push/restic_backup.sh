@@ -53,7 +53,8 @@ if [ -n "$last" ]; then
 fi
 
 # 1. guard
-guard_json=$(cd "$RROH_ROOT" && uv run --quiet python -m harnesses.standup_push.backup_guard "${ROOTS[@]}" 2>>"$LOG")
+# a dry run compares but doesn't save a manifest: rehearsals must not move the baseline
+guard_json=$(cd "$RROH_ROOT" && uv run --quiet python -m harnesses.standup_push.backup_guard ${DRY:+--no-save} "${ROOTS[@]}" 2>>"$LOG")
 guard_rc=$?
 rroh_log restic "guard: $guard_json"
 TAGS=(--tag "$TAG")

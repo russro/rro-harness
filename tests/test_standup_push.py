@@ -53,6 +53,18 @@ def test_guard_run_baseline_then_alert(tmp_path):
     assert len(list(mdir.glob("manifest_*"))) == 3
 
 
+def test_guard_dry_run_keeps_baseline(tmp_path):
+    data, mdir = tmp_path / "data", tmp_path / "manifests"
+    data.mkdir()
+    big = data / "results.csv"
+    big.write_bytes(b"x" * 4096)
+    G.run([data], mdir, S_GUARD)
+    big.write_bytes(b"")
+    assert G.run([data], mdir, S_GUARD, save=False)[0] == 3
+    assert len(list(mdir.glob("manifest_*"))) == 1  # rehearsal wrote nothing
+    assert G.run([data], mdir, S_GUARD)[0] == 3     # the real run still sees the truncation
+
+
 # --------------------------------------------------------------- standup
 
 

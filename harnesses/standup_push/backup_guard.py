@@ -78,15 +78,18 @@ def compare(prev: dict[str, int], now: dict[str, int], s: dict) -> dict:
     }
 
 
-def run(roots: list[str | Path], mdir: Path, s: dict) -> tuple[int, dict]:
+def run(roots: list[str | Path], mdir: Path, s: dict, save: bool = True) -> tuple[int, dict]:
+    """Compare the current tree with the last manifest. save=False (dry runs) compares
+    without writing a manifest, so a rehearsal never moves the baseline."""
     mdir.mkdir(parents=True, exist_ok=True)
     now = walk(roots, set(s["skip_dirs"]))
     prev_files = sorted(mdir.glob("manifest_*.json.gz"))
-    stamp = f"{time.strftime('%Y%m%dT%H%M%S')}_{time.time_ns()}"  # sortable, unique within a second
-    with gzip.open(mdir / f"manifest_{stamp}.json.gz", "wt") as fh:
-        json.dump(now, fh)
-    for old in sorted(mdir.glob("manifest_*.json.gz"))[:-s["keep_manifests"]]:
-        old.unlink()
+    if save:
+        stamp = f"{time.strftime('%Y%m%dT%H%M%S')}_{time.time_ns()}"  # sortable, unique within a second
+        with gzip.open(mdir / f"manifest_{stamp}.json.gz", "wt") as fh:
+            json.dump(now, fh)
+        for old in sorted(mdir.glob("manifest_*.json.gz"))[:-s["keep_manifests"]]:
+            old.unlink()
     if not prev_files:
         return 0, {"status": "baseline", "files": len(now), "bytes": sum(now.values())}
     with gzip.open(prev_files[-1], "rt") as fh:
@@ -97,10 +100,12 @@ def run(roots: list[str | Path], mdir: Path, s: dict) -> tuple[int, dict]:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    save = "--no-save" not in argv
+    argv = [a for a in argv if a != "--no-save"]
     s = settings()
     roots = argv or [str(config.resolve_path(p)) for p in config.get("backup_restic.paths", [])]
     mdir = config.resolve_path(s["manifest_dir"]) if s["manifest_dir"] else config.path("state_dir") / "backup_guard"
-    rc, verdict = run(roots, mdir, s)
+    rc, verdict = run(roots, mdir, s, save=save)
     print(json.dumps(verdict))
     return rc
 
