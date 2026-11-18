@@ -68,9 +68,9 @@ Already running without it? Watch the PID:
   forever with both DONE sentinels present. Fix: `--ssh` mode runs
   `kill -0 PID && echo ALIVE || echo GONE` and only trusts those two words; anything else
   (ssh down) is "unknown", and after 10 unknown polls you get a warning instead of silence.
-- **Exited processes looked alive.** `kill -0` succeeds on a zombie (exited, not yet
-  reaped), so watching your own child never ended. Fix: local `--pid` checks
+- **Zombies look alive** (design note). `kill -0` succeeds on a zombie (exited, not yet
+  reaped), so a naive watcher of its own child never ends. Here: local `--pid` checks
   `/proc/<pid>/stat` and treats state `Z` as gone.
-- **Signal deaths reported as negative codes.** Fix: mapped to the shell convention 128+n
+- **Signal deaths** (design note). Python reports them as negative codes; they are mapped to the shell convention 128+n
   (SIGTERM → 143). SIGINT/SIGTERM/SIGHUP to the wrapper are forwarded to the child, so
   `tmux kill-session` still produces an exit ping.

@@ -133,7 +133,9 @@ mark the rest verified: false with resolution_needed. Don't guess a source.
   entries by slide; the production cleanup script switched to text edits for this reason. Fix: `add` appends text; it never re-serializes
   the file. Keep `entries:` as the last key.
 - **Figure-only entries rot silently.** Nothing checks a figure's content. `validate`
-  checks the artifact exists and is still referenced; regenerate and eyeball when its script's
+  checks that the paths in the entry and its `referenced_in` files exist (plus, where an
+  entry gives a value and a line, that the value is still on that line). It does not check
+  that the document still embeds the figure. Regenerate and eyeball when its script's
   forward query shows it.
 
 `orphans --doc` only checks decimals, percents and comma-grouped numbers; plain integers

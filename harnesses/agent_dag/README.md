@@ -52,7 +52,7 @@ bash ~/rro-harness/core/notify.sh "[collector - my-project] <message>").
 ```
 
 ## Failure modes
-- **Three agents exited 0 with nothing written (2026-09-07).** The supervisor treated session exit as completion. Fix: done is a file on disk; deployed + not running + no file past `grace_s` is flagged as a silent failure.
+- **Session exit is not completion.** An agent can exit 0 without writing anything, and a supervisor that equates exit with done moves on. Design: done is a file on disk; deployed + not running + no file past `grace_s` is flagged as a silent failure.
 - **A half-written results file passed the size check.** A partial write can exceed any byte threshold. Fix: `verdict: "^VERDICT:"`; every briefing ends with that line, so it is the last thing written.
 - **Reports written before the VERDICT convention looked like failures.** The production setup ran a cheap model pass that read the prose and appended the missing VERDICT line, then rescanned. Here: add the line by hand, or leave `verdict` unset for those nodes.
 - **Two controllers both deployed.** An older hourly supervisor loop and its replacement cron job both ran for a night. Fix: one controller per DAG, a `flock` per tick, and markers checked before every launch.

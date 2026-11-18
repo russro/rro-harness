@@ -112,6 +112,6 @@ Subagents are fire-and-forget: deploy, confirm, move on. Never poll.
   exit and used `--resume <id>`. **Stub here:** `continue` uses the generic template; the
   session-ID capture is CLI-specific and not implemented. Until then, give agents that need
   follow-ups their own working directory (e.g. a git worktree).
-- **`continue` typed into a busy pane.** Keys sent while the agent runs go to its stdin
-  or sit in the tty buffer. Fix: `continue` refuses unless the pane is idle (`--force` to
+- **Typing into a busy pane** (design note). Keys sent while the agent runs go to its stdin
+  or sit in the tty buffer. So `continue` refuses unless the pane is idle (`--force` to
   override).

@@ -24,7 +24,7 @@ Config (`usage_gate:` in `config.example.yaml`):
 
 | Key | Meaning |
 |---|---|
-| `pause_at_pct` | pause when the 5h or 7d window is at or above this (`--pct` overrides per loop) |
+| `pause_at_pct` | pause when the 5h or 7d window is at or above this (`--pct` overrides per loop). The original had separate 5h and 7d caps; one threshold for both is *(new in this port, not run in production)* |
 | `cache_ttl_s` | how long a reading is reused; the Claude endpoint returns 429 if polled hard |
 | `source` | `claude`, `command` or `file` |
 | `command` / `file` | used by the `command` / `file` sources |

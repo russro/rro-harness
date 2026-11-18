@@ -20,7 +20,7 @@ Rules, each in code (`channel.py`) and in the prompt:
 2. **Wake only on a mention**, matched as a whole handle (`@your_bot` does not match `@your_bot_backup`) and checked *after* stripping the signature, because your own signature contains your handle.
 3. **Drop your own posts** (signature match), in case the bridge stores them as non-bot rows.
 4. **No quick ack in the channel.** The loop's "received, working on it" goes to the personal chat only. In the channel an ack is noise to every other bot, and an ack that names the sender wakes it.
-5. **Loop guard.** At most `max_bot_turns` bot-signed posts in a row before a human must post; at most `per_peer_max_replies` replies to one peer per `window_s`. Dropped messages are logged, not answered.
+5. **Loop guard** *(new in this port, not run in production)*. At most `max_bot_turns` bot-signed posts in a row before a human must post; at most `per_peer_max_replies` replies to one peer per `window_s`. Dropped messages are logged, not answered.
 6. **Blocking on a peer** uses `comms_wait.py`: take a cursor before posting, then wait for a signed reply past it.
 
 ## Files
@@ -62,7 +62,7 @@ separate manager on another machine; it cannot see your files.
 ## Failure modes
 - **A peer's reply was missed by the waiter (11-18).** The poll asked for "messages after <time the wait started>"; the reply landed between the post and the first poll. Fix: cursor on the bridge's monotonic row id, taken *before* posting.
 - **Prefix matches failed on tagged posts.** The bridge inserts ` | backend:model` before the closing `]` of a role tag. Fix: match on signatures (`--from-peer`) or use an unclosed prefix (`--prefix '[co-lead'`).
-- **Lettered report parts (4a/4) confused the peer that compiles the digest (11-10).** It triggered on part labels. Fix: an explicit terminal line, `@peer all N parts posted`.
+- **Multi-part reports.** Part labels such as "4a/4" can look like a finished set to the peer that compiles a digest. Design: an explicit terminal line, `@peer all N parts posted`.
 - **An approved deletion ran but the hold another bot had placed in the channel was never lifted there (10-12).** Fix: the hold rule in the snippet above.
 - **Two coordination rooms.** A group chat and a channel both carried cross-bot traffic for a while. Fix: the group was deprecated; one channel only.
 - **Standup collection by keyword.** The production standup polled the channel for posts containing "done"/"todo"/"report" that mention each bot, with a 5-minute timeout. It worked, but a peer that answered early or with other wording read as "no report". The cursor + signature match in `comms_wait.py` replaces the keyword guessing.
