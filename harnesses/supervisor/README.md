@@ -48,7 +48,7 @@ Each tick runs with `RROH_AGENT_NAME=supe-<name>` (GPU lease holder name). Tick 
 `state/supervisor/<name>/tick_NNNNN.log`, last 50 kept.
 
 To change course mid-run, edit the prompt file **and** append the change to the state
-file (see failure modes). To stop: write `DONE` as the state file's first line, or remove
+file (see failure modes). To stop: write `DONE` (exactly, alone) as the state file's first line, or remove
 the cron line.
 
 ## Prompt snippets

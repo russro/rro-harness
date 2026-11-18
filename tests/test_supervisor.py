@@ -48,8 +48,11 @@ def test_is_done(tmp_path):
     assert not supe.is_done(f)
     f.write_text("# state\nDONE later")
     assert not supe.is_done(f)
-    f.write_text("\nDONE: all experiments read\n")
+    f.write_text("\n  DONE  \nall experiments read\n")
     assert supe.is_done(f)
+    for not_done in ("DONE: all experiments read", "Done so far: 3 of 5 runs", "done", "DONE later"):
+        f.write_text(not_done + "\n")
+        assert not supe.is_done(f), not_done
 
 
 def test_prompt_has_goals_state_last_tick_and_rules(cfg):

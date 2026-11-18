@@ -41,7 +41,8 @@ def is_done(state_file: Path) -> bool:
         first = state_file.read_text().lstrip().splitlines()[0]
     except (OSError, IndexError):
         return False
-    return first.strip().upper().startswith("DONE")
+    # exact match: "Done so far: ..." is a progress note, not a stop signal
+    return first.strip() == "DONE"
 
 
 def next_tick(loop_dir: Path) -> int:
