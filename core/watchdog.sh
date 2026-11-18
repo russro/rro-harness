@@ -26,16 +26,17 @@ MAX_RESTARTS="${RROH_WATCHDOG_MAX_RESTARTS:-20}"
 log() { rroh_log watchdog "$*"; }
 alert() { rroh_notify "[System-Backup] watchdog: $*" "${TELEGRAM_CHAT_ID_BACKUP:-}" "$BACKUP_URL"; }
 
+STARTED_AT=$(date +%s)
+
 heartbeat_age() {
-    [ -f "$HEARTBEAT" ] || { echo 999999; return; }
+    # no heartbeat yet: count from watchdog start, so a manager that is still
+    # booting isn't restarted by a watchdog launched at the same moment
+    [ -f "$HEARTBEAT" ] || { echo $(( $(date +%s) - STARTED_AT )); return; }
     echo $(( $(date +%s) - $(stat -c %Y "$HEARTBEAT") ))
 }
 
 restart_session() {  # restart_session <tmux-name> <command>
-    local name="$1" cmd="$2"
-    tmux kill-session -t "$name" 2>/dev/null
-    sleep 1
-    tmux new-session -d -s "$name" -c "$RROH_ROOT" "$cmd"
+    rroh_tmux_new "$1" "$2"
 }
 
 bridge_ok() { curl -sf --max-time 10 "$PRIMARY_URL/api/health" >/dev/null 2>&1; }

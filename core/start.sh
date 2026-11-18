@@ -17,8 +17,7 @@ BACKUP_MANAGER="${RROH_BACKUP_MANAGER_SESSION:-mgr-manager-backup}"
 SESSIONS=("$BRIDGE" "$MANAGER" "${BRIDGE}-backup" "$BACKUP_MANAGER" "mgr-watchdog")
 
 start() {  # start <name> <command>
-    tmux kill-session -t "$1" 2>/dev/null
-    tmux new-session -d -s "$1" -c "$RROH_ROOT" "$2"
+    rroh_tmux_new "$1" "$2"
     echo "started $1"
 }
 

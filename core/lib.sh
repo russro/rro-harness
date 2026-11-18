@@ -39,3 +39,16 @@ rroh_notify() {
     curl -sf --connect-timeout 5 --max-time 30 -X POST "$url/api/send" \
         -H 'Content-Type: application/json' -d "$payload" >/dev/null 2>&1 || true
 }
+
+# rroh_tmux_new <session> <command>  → (re)start a detached tmux session in the repo root.
+# tmux sessions inherit the tmux *server's* environment, not the caller's, so pass
+# the overrides that matter explicitly (secrets still come from .env).
+rroh_tmux_new() {
+    local name="$1" cmd="$2" var
+    local -a envs=()
+    for var in RROH_CONFIG TELEGRAM_BRIDGE_URL TELEGRAM_TOKEN TELEGRAM_CHAT_ID; do
+        [ -n "${!var:-}" ] && envs+=(-e "$var=${!var}")
+    done
+    tmux kill-session -t "$name" 2>/dev/null
+    tmux new-session -d -s "$name" -c "$RROH_ROOT" "${envs[@]}" "$cmd"
+}
