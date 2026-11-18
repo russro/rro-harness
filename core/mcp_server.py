@@ -3,7 +3,7 @@
 Each agent session spawns its own copy; all of them share one bridge.
 Register it with your CLI (see adapters/README.md), e.g. for Claude Code:
 
-    claude mcp add telegram -- uv run --project /path/to/rro-harness \
+    claude mcp add telegram -s user -- uv run --directory /path/to/rro-harness \
         python -m core.mcp_server
 """
 

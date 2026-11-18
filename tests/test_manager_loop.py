@@ -138,3 +138,15 @@ def test_tick_end_to_end(tmp_path, monkeypatch):
     loop.tick()
     assert "--continue" in loop.stream_log.read_text() and "CYCLE ENDING" in loop.stream_log.read_text()
     assert loop.cycle.mode == "first"
+
+
+def test_channel_filter_uses_loop_guard(tmp_path, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "111")
+    monkeypatch.setenv("TELEGRAM_CHANNEL_CHAT_ID", "-5")
+    cfg = json.loads(json.dumps(config.load(config.REPO_ROOT / "config.example.yaml")))
+    cfg.update(workspace=str(tmp_path), state_dir=str(tmp_path / "s"), log_dir=str(tmp_path / "l"))
+    cfg["coordination"].update(max_bot_turns=3, peers=[{"handle": "other_bot"}])
+    loop = ManagerLoop(cfg, bridge=FakeBridge([]))
+    peer = [msg(i, -5, "🏠 @other_bot: @your_bot ping") for i in range(4)]
+    out = loop.channel_filter(peer)
+    assert len(out) == 2  # streak includes the current post: 3rd bot post in a row is dropped

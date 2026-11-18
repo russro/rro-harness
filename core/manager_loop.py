@@ -266,6 +266,14 @@ class ManagerLoop:
         self.chats = Chats(int(os.environ.get(f"TELEGRAM_CHAT_ID{sfx}", "0")), channels,
                            config.get("bot.username", "your_bot", cfg),
                            config.get("coordination.sign_as", "", cfg))
+        self.channel_filter = None
+        if self.chats.channels:
+            # multi-bot channel: use the harness filter with its per-process loop guard
+            from harnesses.coordination_channel import channel as coord
+
+            settings = coord.Settings.from_config(cfg)
+            guard = coord.LoopGuard(settings)
+            self.channel_filter = lambda msgs: coord.actionable(msgs, settings, guard, log=log)
         self.stream_log = config.path("log_dir", "logs", cfg) / f"manager{self.paths.suffix}_stream.log"
         self.paused_until = 0.0
         self.invocations = 0
@@ -378,7 +386,7 @@ class ManagerLoop:
         if not pending:
             return False
         row_ids = [m["id"] for m in pending]
-        actionable = filter_actionable(pending, self.chats)
+        actionable = (self.channel_filter or (lambda m: filter_actionable(m, self.chats)))(pending)
         if not actionable:
             self.bridge.mark(row_ids)
             return False

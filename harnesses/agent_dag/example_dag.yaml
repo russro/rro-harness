@@ -1,0 +1,36 @@
+# Example DAG. Paths in nodes are relative to project_dir.
+# Run: uv run python -m harnesses.agent_dag.dag validate harnesses/agent_dag/example_dag.yaml
+name: my-pipeline
+project_dir: ~/projects/my-project
+capacity: 2                      # max nodes of this DAG running at once (overrides agent_dag.capacity)
+nodes:
+  - id: build
+    role: builder
+    briefing: briefings/build.md
+    done: changelogs/*_build.md  # glob; any match that passes the checks below counts
+    min_bytes: 200
+  - id: collect
+    role: collector
+    briefing: briefings/collect.md
+    done: results/COLLECT.md
+    verdict: "^VERDICT:"         # done only once the agent's last line is written
+    max_hours: 12                # watchdog flags it as stuck after this
+    backend: claude              # optional, passed to deploy_agent.sh
+    model: sonnet
+    depends_on: [build]
+  - id: analyze
+    role: analyst
+    briefing: briefings/analyze.md
+    done: results/ANALYSIS.md
+    verdict: "^VERDICT:"
+    depends_on: [collect]
+  - id: figures
+    role: figures
+    briefing: briefings/figures.md
+    done: changelogs/*_figures.md
+    depends_on: [collect]
+  - id: writeup
+    role: writer
+    briefing: briefings/writeup.md
+    done: results/WRITEUP.md
+    depends_on: [analyze, figures]
