@@ -61,6 +61,11 @@ coordination:
   peers:
     - handle: other_bot
       role: personal assistant on another machine
+  # Loop guard (harnesses/coordination_channel/channel.py)
+  max_bot_turns: 6             # bot-signed posts in a row before we wait for a human
+  per_peer_max_replies: 5      # replies to one peer per window
+  window_s: 600
+  quick_ack_in_channel: false  # acks are personal-chat only
 
 # Agent CLIs. Template variables: {model} {prompt} {workspace}.
 # See adapters/README.md for per-CLI notes.
@@ -84,8 +89,9 @@ backends:
     rate_limit_patterns: ["RESOURCE_EXHAUSTED", "quota", "429"]
     auth_patterns: ["GEMINI_API_KEY"]
   kimi:
-    first: kimi --yolo -m {model} -p {prompt}
-    continue: kimi --yolo -m {model} -c {prompt}
+    # Kimi Code >= 2.0: --auto never asks; --yolo still asks on risky actions (bad headless).
+    first: kimi --auto -m {model} -p {prompt}
+    continue: kimi --auto -m {model} -c -p {prompt}
     health_check: kimi -V
     rate_limit_patterns: ["rate.limit", "quota", "429", "too many requests"]
     auth_patterns: ["login"]
@@ -97,6 +103,40 @@ deploy:
   projects_root: ~/projects
   default_backend: claude
   default_model: opus
+  briefing_template: harnesses/deploy_agent/briefing_template.md
+  notify_start: true             # 🚀 ping when the agent launches
+  exit_tail_lines: 15            # output lines in the ❌ exit ping
+  # Prepended to every agent command. "" = harnesses/mem_guard (RAM cap) if present,
+  # "none" = run bare, anything else verbatim (e.g. systemd-run --user --scope -p MemoryMax=48G --)
+  launch_prefix: ""
+  scratch_root: ~/scratch        # briefing tells agents: scratch → <scratch_root>/<project>/
+  max_cpu_workers: 4
+  git_push_timeout_s: 30
+
+tmux_send:                       # harnesses/tmux_send; patterns match Claude Code's TUI
+  prompt_markers: ["❯", ">"]
+  blocked_patterns: ["Do you want to", '\b1\. Yes\b', "Enter to confirm",
+                     "trust (the files|this folder)", "Compacting conversation", "Select an option"]
+  placeholder_patterns: ['^Try "', "Press up to edit queued messages"]
+  busy_patterns: ["esc to interrupt"]
+  settle_s: 1.5                  # pause between typing the text and pressing Enter
+  verify_wait_s: 5
+  max_enter_retries: 3
+
+supervisor:                      # harnesses/supervisor; one entry per loop under `loops`
+  defaults:
+    backend: claude
+    model: opus
+    timeout_min: 50              # hard cap per tick; keep it under the cron interval
+    usage_gate: true             # skip the tick while harnesses/usage_gate says paused
+    notify_on_success: false     # the tick pings for itself; the wrapper pings on failure/timeout
+    remove_cron_on_done: true    # state file starting with "DONE" removes the loop's cron line
+    last_tick_lines: 40          # output lines carried into the next tick's prompt
+  loops:
+    example:
+      workdir: ~/projects/my-project
+      prompt_file: harnesses/supervisor/supervisor_prompt.example.md
+      # state_file: defaults to <state_dir>/supervisor/<name>/state.md
 
 hosts:
   gpu_nodes:
@@ -108,23 +148,99 @@ hosts:
     url: https://worker.example.com
     ssh: user@worker.example.com
 
-gpu_lease:
-  db: data/gpu_lease.db
-  default_ttl_s: 21600
+gpu_lease:                       # harnesses/gpu_lease; nodes come from hosts.gpu_nodes
+  db: data/gpu_lease.db          # must be on a filesystem every agent can reach (not NFS)
+  default_ttl_s: 21600           # 6h; renew at a job boundary
+  max_ttl_s: 21600               # clamp longer requests (0 = no clamp)
+  max_per_holder: 0              # cap on live leases per holder (0 = unlimited)
 
-usage_gate:
-  pause_at_pct: 90               # pause autonomous loops above this 5h/7d usage
-  cache_ttl_s: 1800
+usage_gate:                      # harnesses/usage_gate
+  pause_at_pct: 90               # pause autonomous loops at/above this 5h or 7d usage
+  cache_ttl_s: 1800              # the Claude endpoint 429s if polled hard; keep >= 600
+  source: claude                 # claude | command | file
+  command: ""                    # source=command: prints usage JSON on stdout
+  file: ""                       # source=file: JSON kept fresh by something else
+  fail_open: true                # usage unknown (no data ever fetched): run (true) or pause (false)
 
-mem_guard:
-  slice: agents.slice
-  total_max: 90G
-  per_agent_max: 48G
+mem_guard:                       # harnesses/mem_guard
+  slice: rroh-agents.slice            # systemd user slice holding every agent scope
+  total_max: 90G                 # all agents together (leave room for OS, bridge, manager)
+  per_agent_max: 48G             # one agent's process tree
+  min_free_gb: 30                # refuse to start an agent below this MemAvailable
 
 backup_restic:
   repository: b2:my-bucket:my-project
   paths: [~/projects, ~/scratch]
-  max_shrink_pct: 20
+  excludes_file: ""              # restic --exclude-file, optional
+  tag: rroh-backup
+  keep_daily: 14
+  keep_weekly: 8
+  keep_monthly: 12
+  stale_after_h: 36              # warn if the latest snapshot is older
+  # backup_guard.py thresholds; any one trips a GUARD ALERT (snapshot tagged, no forget)
+  max_shrink_pct: 20             # total bytes under paths dropped by more than this
+  max_files_gone: 2000
+  max_gb_gone: 5
+  file_shrink_min_mb: 1          # files >= this size ...
+  file_shrink_ratio: 0.10        # ... now <= 10% of their old size
+  skip_dirs: [.venv, venv, node_modules, __pycache__, .mypy_cache, .pytest_cache, .ruff_cache, .cache]
+
+# harnesses/agent_dag
+agent_dag:
+  deploy_script: harnesses/deploy_agent/deploy_agent.sh
+  capacity: 2                    # running nodes per DAG (a spec's `capacity` overrides)
+  max_launches_per_tick: 2
+  grace_s: 180                   # a session may take this long to appear after launch
+  max_hours: 24                  # watchdog: running longer than this = stuck
+
+# harnesses/standup_push
+standup:
+  hours: 24                      # git activity window
+  max_lines: 8                   # per section
+  todo_files: []                 # e.g. [~/my-workspace/TODO.md]
+  ideas_file: ""                 # e.g. ~/my-workspace/IDEAS.md
+  disk_paths: ["~"]
+  disk_min_free_gb: 50
+  chat_id: ""                    # where the manager posts it; "" = personal chat
+
+push:
+  repos: []                      # default: every git repo under deploy.projects_root
+  push_timeout_s: 30
+  tmux_grace_s: 180
+  index_cmd: ""                  # shell command run from repo root, e.g. one that rebuilds a learnings index
+  commit_exclude: '(^|/)\.env|credentials|\.(key|pem|p12|log)$|__pycache__|\.pyc$|node_modules|(^|/)logs/'
+
+# harnesses/repo_hygiene (patterns default to the list in hygiene.py)
+repo_hygiene:
+  stale_hours: 24                # tracked edits older than this count as forgotten
+  owners: {}                     # repo → [[glob, owner], ...], e.g. my-project: [["src/*", "dev-agent"]]
+
+memory_learnings:                # harnesses/memory_learnings
+  dir: ~/my-workspace/learnings  # INDEX.md + topic files; normally <workspace>/learnings
+  stale_after_days: 120          # flag topics not updated in this long (0 = off)
+  index_max_bytes: 4096          # warn above this; INDEX.md is loaded every invocation
+
+source_mapping:                  # harnesses/source_mapping
+  dir: data/source_map           # one <project>.yaml per project
+  stale_after_days: 30           # warn on verified entries older than this
+
+remote_worker:                   # harnesses/remote_worker; host/url from hosts.remote_worker
+  transport: ssh                 # ssh | http
+  remote_root: rworker-jobs      # per-job dirs on the remote (relative = remote $HOME)
+  ledger: data/remote_worker/jobs.jsonl
+  results_dir: data/remote_worker/results
+  poll_interval_s: 60            # `rworker watch`
+  # Whole-command globs that run without asking. Compound commands (; && | > $()) never match.
+  allowlist:
+    - "uv run python scripts/*"
+    - "uv run pytest*"
+    - "nvidia-smi*"
+    - "df -h*"
+    - "du -sh *"
+    - "ls *"
+    - "git status*"
+    - "git log*"
+  # denylist: [...]              # regexes; omit to use the built-in list (rm -rf, sudo, git push, ...)
 
 semantic_retrieval:
   enabled: false
