@@ -249,9 +249,8 @@ def make_transport(cfg: dict | None = None) -> Transport:
 def bridge_notify(text: str) -> None:
     from core.mcp_server import BridgeClient
 
-    url = os.environ.get("TELEGRAM_BRIDGE_URL") or f"http://127.0.0.1:{config.get('bridge.port', 8443)}"
     try:
-        BridgeClient(url).post("/api/send", {"message": text})
+        BridgeClient().post("/api/send", {"message": text})
     except Exception as e:  # noqa: BLE001 - notification must never break the worker
         log.warning("bridge notify failed: {}", e)
 

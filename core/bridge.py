@@ -9,6 +9,10 @@ talk to Telegram directly.
 
 Run:  uv run python -m core.bridge            (primary)
       uv run python -m core.bridge --backup   (backup bot, separate port + DB)
+
+Every route except /api/health needs `Authorization: Bearer $BRIDGE_TOKEN` (from .env;
+`core/start.sh` generates one). Requests whose Host header isn't localhost are
+rejected, which blocks DNS rebinding from a browser.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -26,7 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from core import config
@@ -37,6 +43,11 @@ log = log_setup("bridge")
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 POLL_TIMEOUT = 25
+SERVICE_ID = "rro-harness-bridge"  # /api/health identity: start.sh/watchdog check it, not just "port answers"
+TG_TEXT_LIMIT = 4096
+CHUNK_SIZE = 4000
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+OPEN_PATHS = {"/api/health"}
 
 
 @dataclass
@@ -52,6 +63,10 @@ class Settings:
     display_name: str = "Manager"
     dedup_window_s: float = 10.0
     skip_tag_prefixes: tuple[str, ...] = ("System",)
+    api_token: str = ""  # BRIDGE_TOKEN; empty only in tests (from_config refuses to start without one)
+    # Group/channel members allowed to drive the agent. Empty = anyone in an allowed chat.
+    allowed_user_ids: set[int] = field(default_factory=set)
+    allowed_hosts: set[str] = field(default_factory=lambda: set(LOCAL_HOSTS))
 
     @property
     def allowed_chat_ids(self) -> set[int]:
@@ -66,6 +81,14 @@ class Settings:
         chat = os.environ.get(f"TELEGRAM_CHAT_ID{sfx}", "")
         if not token or not chat:
             raise SystemExit(f"TELEGRAM_TOKEN{sfx} and TELEGRAM_CHAT_ID{sfx} must be set (.env)")
+        api_token = os.environ.get("BRIDGE_TOKEN", "")
+        if not api_token:
+            raise SystemExit("BRIDGE_TOKEN must be set (.env). Generate one with: "
+                             "uv run python -m core.config ensure-token")
+        log.info(f"TELEGRAM_TOKEN{sfx} from {config.secret_source(f'TELEGRAM_TOKEN{sfx}')}, "
+                 f"BRIDGE_TOKEN from {config.secret_source('BRIDGE_TOKEN')}")
+        users = {int(u) for u in re.split(r"[,\s]+", os.environ.get("TELEGRAM_ALLOWED_USER_IDS", "")) if u}
+        host = config.get("bridge.host", "127.0.0.1", cfg)
         section = "backup" if backup else "bridge"
         extra = [] if backup else [
             os.environ.get("TELEGRAM_GROUP_CHAT_ID", ""),
@@ -76,7 +99,7 @@ class Settings:
             chat_id=chat,
             extra_chat_ids=[c for c in extra if c],
             port=int(config.get(f"{section}.port", 8444 if backup else 8443, cfg)),
-            host=config.get("bridge.host", "127.0.0.1", cfg),
+            host=host,
             db=config.path(f"{section}.db", cfg=cfg),
             download_dir=config.path("bridge.download_dir", cfg=cfg),
             relay_url=config.get("bridge.relay_url", "", cfg) or "",
@@ -85,6 +108,9 @@ class Settings:
             ),
             dedup_window_s=float(config.get("bridge.dedup_window_s", 10, cfg)),
             skip_tag_prefixes=("System", "System-Backup"),
+            api_token=api_token,
+            allowed_user_ids=users,
+            allowed_hosts=LOCAL_HOSTS | {host},
         )
 
 
@@ -121,6 +147,14 @@ class Dedup:
     def __init__(self, window_s: float):
         self.window = window_s
         self.cache: dict[str, tuple[float, dict]] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def lock(self, text: str, chat_id: str | None) -> asyncio.Lock:
+        """Held across get → send → put, so two identical concurrent sends go out once."""
+        key = self._key(text, chat_id)
+        if len(self._locks) > 1000:  # drop idle locks; a held one stays referenced by its holder
+            self._locks = {k: v for k, v in self._locks.items() if v.locked()}
+        return self._locks.setdefault(key, asyncio.Lock())
 
     def _key(self, text: str, chat_id: str | None) -> str:
         return hashlib.sha256(f"{chat_id}|{text}".encode()).hexdigest()
@@ -210,6 +244,35 @@ class TelegramAPI:
         return True
 
 
+def safe_filename(name: str) -> str:
+    """Sender-supplied names must not escape download_dir: basename, then [A-Za-z0-9._-] only."""
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name.replace("\\", "/")).name).lstrip(".")
+    return base[:120] or "file"
+
+
+def split_message(text: str, size: int = CHUNK_SIZE) -> list[str]:
+    """Telegram rejects text over 4096 chars. Split at newlines where possible,
+    hard-split lines that are longer than `size` on their own."""
+    if len(text) <= size:
+        return [text]
+    chunks: list[str] = []
+    cur = ""
+    for line in text.splitlines(keepends=True):
+        while len(line) > size:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(line[:size])
+            line = line[size:]
+        if len(cur) + len(line) > size:
+            chunks.append(cur)
+            cur = ""
+        cur += line
+    if cur:
+        chunks.append(cur)
+    return [c for c in chunks if c.strip()] or [text[:size]]
+
+
 def file_info(msg: dict) -> tuple[str, str, str, int] | None:
     """(file_id, file_name, file_type, size) for any attachment, else None."""
     if doc := msg.get("document"):
@@ -280,12 +343,18 @@ def create_app(settings: Settings, tg=None, store: MessageStore | None = None, p
             return
         name, sender_id = sender_of(msg)
         frm = msg.get("from") or {}
+        if (settings.allowed_user_ids and frm and str(chat_id) != str(settings.chat_id)
+                and frm.get("id") not in settings.allowed_user_ids):
+            # group members not on TELEGRAM_ALLOWED_USER_IDS can't drive the agent
+            log.warning(f"ignoring message from user {frm.get('id')} in chat {chat_id} (not allowed)")
+            return
         is_bot = sender_id == state["bot_id"] if state["bot_id"] and frm else frm.get("is_bot", False)
         log.info(f"msg from {name}: {(msg.get('text') or msg.get('caption') or '(file)')[:80]}")
         file_meta = None
         if info := file_info(msg):
             fid, fname, ftype, fsize = info
             ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            fname = safe_filename(fname)
             dest = settings.download_dir / f"{ts}_{fname}"
             if await state["tg"].download(fid, dest):
                 file_meta = dict(file_path=str(dest.resolve()), file_name=fname, file_type=ftype, file_size=fsize)
@@ -329,9 +398,22 @@ def create_app(settings: Settings, tg=None, store: MessageStore | None = None, p
     app.state.tagger = tagger
     app.state.handle_update = handle_update
 
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        host = (request.headers.get("host") or "").strip()
+        hostname = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        if hostname not in settings.allowed_hosts:
+            return JSONResponse({"success": False, "message": "bad Host header"}, status_code=403)
+        if request.url.path not in OPEN_PATHS and settings.api_token:
+            auth = request.headers.get("authorization", "")
+            if not hmac.compare_digest(auth.encode(), f"Bearer {settings.api_token}".encode()):
+                return JSONResponse({"success": False, "message": "missing or wrong bearer token"},
+                                    status_code=401)
+        return await call_next(request)
+
     @app.get("/api/health")
     async def health():
-        return {"status": "ok", "port": settings.port}
+        return {"status": "ok", "service": SERVICE_ID, "port": settings.port}
 
     @app.post("/api/set-tag")
     async def set_tag(req: TagRequest):
@@ -350,20 +432,28 @@ def create_app(settings: Settings, tg=None, store: MessageStore | None = None, p
         chat = req.chat_id or settings.chat_id
         # tags only in the personal chat; channels use their own sign-off convention
         text = tagger.apply(req.message) if chat == settings.chat_id else req.message
-        if cached := dedup.get(text, chat):
-            log.info(f"dedup hit: {cached.get('message_id')}")
-            return cached
-        result = await state["tg"].send_message(chat, text, req.reply_to_message_id)
-        if not result:
-            return {"success": False, "message": "Failed to send message"}
-        store.store(result, is_from_bot=not req.wake)
-        resp = {
-            "success": True,
-            "message_id": result["message_id"],
-            "message": f"Message sent (message_id: {result['message_id']})",
-        }
-        dedup.put(text, chat, resp)
-        return resp
+        async with dedup.lock(text, chat):
+            if cached := dedup.get(text, chat):
+                log.info(f"dedup hit: {cached.get('message_id')}")
+                return cached
+            ids: list[int] = []
+            for i, chunk in enumerate(split_message(text)):
+                result = await state["tg"].send_message(chat, chunk, req.reply_to_message_id if i == 0 else None)
+                if not result:
+                    return {"success": False, "message_ids": ids,
+                            "message": f"Failed to send message (part {i + 1}; {len(ids)} part(s) sent)"}
+                # wake: only the first part queues the manager; the rest is context
+                store.store(result, is_from_bot=not (req.wake and i == 0))
+                ids.append(result["message_id"])
+            resp = {
+                "success": True,
+                "message_id": ids[0],
+                "message_ids": ids,
+                "message": f"Message sent (message_id: {ids[0]}"
+                           + (f", {len(ids)} parts)" if len(ids) > 1 else ")"),
+            }
+            dedup.put(text, chat, resp)
+            return resp
 
     @app.post("/api/send_file")
     async def send_file(req: SendFileRequest):
@@ -391,25 +481,26 @@ def create_app(settings: Settings, tg=None, store: MessageStore | None = None, p
         return {"success": bool(ok)}
 
     @app.get("/api/messages")
-    async def messages(after: str | None = None, limit: int = 20,
-                       is_from_bot: int | None = None, message_id: int | None = None):
-        return store.recent(limit, after, is_from_bot, message_id)
+    async def messages(after: str | None = None, limit: int = 20, is_from_bot: int | None = None,
+                       message_id: int | None = None, chat_id: int | None = None):
+        return store.recent(limit, after, is_from_bot, message_id, chat_id)
 
     @app.get("/api/messages/pending")
-    async def pending(limit: int = 50):
-        return store.pending(limit)
+    async def pending(limit: int = 50, after_id: int = 0):
+        return store.pending(limit, after_id)
 
     @app.post("/api/messages/mark-addressed")
     async def mark(req: MarkRequest):
         return {"success": True, "updated": store.mark_addressed(req.message_ids)}
 
     @app.get("/api/messages/around/{message_id}")
-    async def around(message_id: int, window: int = 5):
-        return store.around(message_id, window)
+    async def around(message_id: int, window: int = 5, chat_id: int | None = None):
+        # Telegram message ids are per chat: pass chat_id once a group/channel is configured
+        return store.around(message_id, window, chat_id)
 
     @app.get("/api/replies/{message_id}")
-    async def replies(message_id: int):
-        return store.replies(message_id)
+    async def replies(message_id: int, chat_id: int | None = None):
+        return store.replies(message_id, chat_id)
 
     @app.get("/api/downloads")
     async def downloads(limit: int = 20, file_type: str | None = None):

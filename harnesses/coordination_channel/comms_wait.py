@@ -26,12 +26,9 @@ from harnesses.coordination_channel.channel import signer
 FIELDS = ("id", "message_id", "chat_id", "sender_name", "timestamp", "content")
 
 
-def bridge_url() -> str:
-    return os.environ.get("TELEGRAM_BRIDGE_URL") or f"http://127.0.0.1:{config.get('bridge.port', 8443)}"
-
-
 def fetch(limit: int, url: str | None = None) -> list[dict]:
-    r = httpx.get(f"{url or bridge_url()}/api/messages", params={"limit": limit}, timeout=10)
+    r = httpx.get(f"{url or config.bridge_url()}/api/messages", params={"limit": limit}, timeout=10,
+                  headers=config.bridge_headers())
     r.raise_for_status()
     return r.json()
 

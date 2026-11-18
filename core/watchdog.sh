@@ -4,7 +4,7 @@
 # since the primary is the thing that may be down. Exponential backoff between
 # restarts so a crash-looping manager doesn't burn the plan's usage.
 #
-#   tmux new-session -d -s mgr-watchdog "bash core/watchdog.sh"
+#   bash core/start.sh starts it in tmux (watchdog.tmux_session)
 #   bash core/watchdog.sh --once     # single check, for cron or testing
 #
 # Config: watchdog.* and manager.*_tmux_session in config.yaml.
@@ -39,7 +39,7 @@ restart_session() {  # restart_session <tmux-name> <command>
     rroh_tmux_new "$1" "$2"
 }
 
-bridge_ok() { curl -sf --max-time 10 "$PRIMARY_URL/api/health" >/dev/null 2>&1; }
+bridge_ok() { curl -sf --max-time 10 "$PRIMARY_URL/api/health" 2>/dev/null | grep -q '"service":"rro-harness-bridge"'; }
 
 mgr_restarts=0; bridge_restarts=0; backoff=$BACKOFF_BASE
 

@@ -74,7 +74,6 @@ def render_briefing(*, session: str, project: str, role: str, backend: str, mode
                     cfg: dict | None = None, now: datetime | None = None) -> str:
     """Fill the briefing template with the task plus the operational rules from config."""
     now = now or datetime.now(timezone.utc)
-    port = config.get("bridge.port", 8443, cfg)
     tpl_path = template or config.path("deploy.briefing_template", str(DEFAULT_TEMPLATE), cfg)
     values = {
         "session": session,
@@ -86,7 +85,7 @@ def render_briefing(*, session: str, project: str, role: str, backend: str, mode
         "task": task.strip(),
         "date": now.strftime("%Y-%m-%d"),
         "tag": f"[{role} — {project}]",
-        "bridge_url": f"http://127.0.0.1:{port}",
+        "bridge_url": f"http://127.0.0.1:{config.get('bridge.port', 8443, cfg)}",
         "mem_cap": config.get("mem_guard.per_agent_max", "48G", cfg),
         "max_cpu_workers": config.get("deploy.max_cpu_workers", 4, cfg),
         "scratch_root": config.get("deploy.scratch_root", "~/scratch", cfg),

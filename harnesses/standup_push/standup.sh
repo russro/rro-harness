@@ -24,8 +24,6 @@ agents running and anything stuck (>24h or no progress), FAIL/DIRTY repo lines v
 top TODO items, ideas touched, the disk line verbatim (flag ⚠️). Then 'Needs you:' with
 decisions only the user can make. Under 15 lines. Do not fix anything during standup."
 
-payload=$(python3 -c 'import json,sys; print(json.dumps({"message": sys.argv[1], "wake": True}))' "$MSG")
-curl -sf --connect-timeout 5 --max-time 30 -X POST "$(rroh_bridge_url)/api/send" \
-    -H 'Content-Type: application/json' -d "$payload" >/dev/null \
+rroh_send "$MSG" "" "" wake \
     || { rroh_log standup "bridge unreachable; standup not posted ($FILE)"; exit 1; }
 rroh_log standup "manager woken with $FILE"

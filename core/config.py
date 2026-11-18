@@ -1,16 +1,20 @@
 """Config loader shared by every Python module and (via `env`) every shell script.
 
-Resolution order: $RROH_CONFIG, then ./config.yaml, then ./config.example.yaml.
-Secrets come from the environment / .env (see .env.example), never from YAML.
+Resolution order: $RROH_CONFIG, then ./config.yaml, then ./config.example.yaml
+(with a warning: the example is a template, not a working config).
+Secrets come from .env (see .env.example), never from YAML. A key set in .env wins
+over the same key in the process environment, in Python and in bash (core/lib.sh).
 
 CLI:
     uv run python -m core.config get bridge.port
     eval "$(uv run python -m core.config env)"   # exports RROH_* vars for bash
+    uv run python -m core.config ensure-token    # add BRIDGE_TOKEN to .env if missing
 """
 
 from __future__ import annotations
 
 import os
+import secrets
 import shlex
 import sys
 from functools import lru_cache
@@ -18,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from loguru import logger
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,6 +37,7 @@ _SHELL_KEYS = {
     "manager.tmux_session": "manager_session",
     "manager.backup_tmux_session": "backup_manager_session",
     "manager.bridge_tmux_session": "bridge_session",
+    "watchdog.tmux_session": "watchdog_session",
     "watchdog.check_interval_s": "watchdog_interval",
     "watchdog.stale_after_s": "watchdog_stale_after",
     "watchdog.backoff_base_s": "watchdog_backoff_base",
@@ -52,24 +58,91 @@ _SHELL_KEYS = {
 _PATH_KEYS = {"workspace", "state_dir", "log_dir", "deploy.projects_root"}
 
 
-def load_dotenv(path: Path | None = None) -> None:
-    """Minimal .env loader: KEY=VALUE lines, existing env wins."""
-    path = path or REPO_ROOT / ".env"
+# key -> ".env" for every key the last load_dotenv() set from the file
+_dotenv_keys: set[str] = set()
+
+
+def env_file() -> Path:
+    """$RROH_ENV_FILE (tests point it at a scratch file), else <repo>/.env."""
+    return Path(os.environ.get("RROH_ENV_FILE") or REPO_ROOT / ".env").expanduser()
+
+
+def parse_dotenv(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
     if not path.exists():
-        return
+        return out
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, val = line.partition("=")
-        os.environ.setdefault(key.strip(), val.strip().strip("'\""))
+        out[key.strip()] = val.strip().strip("'\"")
+    return out
+
+
+def load_dotenv(path: Path | None = None) -> None:
+    """Minimal .env loader: KEY=VALUE lines. .env wins over the existing environment,
+    matching `set -a; source .env` in core/lib.sh. Empty values don't clobber."""
+    for key, val in parse_dotenv(path or env_file()).items():
+        if val:
+            os.environ[key] = val
+            _dotenv_keys.add(key)
+
+
+def secret_source(key: str) -> str:
+    """Where a secret came from, for the startup log: '.env', 'environment' or 'unset'."""
+    if key in _dotenv_keys:
+        return ".env"
+    return "environment" if os.environ.get(key) else "unset"
+
+
+def bridge_url(backup: bool = False, cfg: dict | None = None) -> str:
+    """The one place the bridge URL is derived: bridge.port (backup.port) on localhost.
+    $TELEGRAM_BRIDGE_URL overrides it for the primary; the manager loop sets it for the
+    agent CLIs it spawns so their MCP servers reach the right (primary/backup) bridge."""
+    if not backup and (env := os.environ.get("TELEGRAM_BRIDGE_URL")):
+        return env.rstrip("/")
+    port = get("backup.port" if backup else "bridge.port", 8444 if backup else 8443, cfg)
+    return f"http://127.0.0.1:{port}"
+
+
+def bridge_token() -> str:
+    load_dotenv()
+    return os.environ.get("BRIDGE_TOKEN", "")
+
+
+def bridge_headers() -> dict[str, str]:
+    """Authorization header for the bridge HTTP API (empty if no token is configured)."""
+    token = bridge_token()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def ensure_bridge_token(path: Path | None = None) -> bool:
+    """Append a random BRIDGE_TOKEN to .env if it has none. Returns True if one was added."""
+    path = path or env_file()
+    if parse_dotenv(path).get("BRIDGE_TOKEN"):
+        return False
+    existing = path.read_text() if path.exists() else ""
+    sep = "" if not existing or existing.endswith("\n") else "\n"
+    path.write_text(f"{existing}{sep}BRIDGE_TOKEN={secrets.token_urlsafe(32)}\n")
+    path.chmod(0o600)
+    return True
 
 
 def config_path() -> Path:
     if env := os.environ.get("RROH_CONFIG"):
         return Path(env).expanduser()
     local = REPO_ROOT / "config.yaml"
-    return local if local.exists() else REPO_ROOT / "config.example.yaml"
+    if local.exists():
+        return local
+    _warn_example()
+    return REPO_ROOT / "config.example.yaml"
+
+
+@lru_cache(maxsize=1)
+def _warn_example() -> None:
+    logger.warning("no config.yaml: using config.example.yaml (workspace ~/my-workspace). "
+                   "Copy it to config.yaml and edit, or set $RROH_CONFIG.")
 
 
 @lru_cache(maxsize=4)
@@ -126,6 +199,13 @@ def main(argv: list[str]) -> int:
         return 0
     if argv and argv[0] == "env":
         print(shell_exports())
+        return 0
+    if argv and argv[0] == "ensure-token":
+        added = ensure_bridge_token()
+        print(f"BRIDGE_TOKEN {'added to' if added else 'already in'} {env_file()}", file=sys.stderr)
+        return 0
+    if argv and argv[0] == "bridge-url":
+        print(bridge_url(backup="--backup" in argv))
         return 0
     print(__doc__, file=sys.stderr)
     return 2

@@ -53,7 +53,7 @@ def test_render_briefing_injects_rules():
         now=datetime(2026, 1, 2, tzinfo=timezone.utc))
     assert "Do the thing." in text
     assert "12G RAM cap" in text
-    assert "http://127.0.0.1:9999/api/send" in text
+    assert "core/notify.sh" in text and "http://127.0.0.1:9999" in text
     assert "~/scr/p/" in text
     assert "/w/p/changelogs/2026-01-02_dev_session.md" in text
     assert "[dev — p]" in text

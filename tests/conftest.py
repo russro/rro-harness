@@ -1,4 +1,25 @@
+import atexit
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
 import pytest
+import yaml
+
+# Hermetic config for the whole run, set before any core module is imported (core.log
+# reads log_dir at import time): logs/state go to a throwaway dir instead of the repo,
+# and a developer's real .env is never read.
+_RUN_DIR = Path(tempfile.mkdtemp(prefix="rroh-tests-"))
+atexit.register(shutil.rmtree, _RUN_DIR, ignore_errors=True)
+_ROOT = Path(__file__).resolve().parent.parent
+_cfg = yaml.safe_load((_ROOT / "config.example.yaml").read_text())
+_cfg.update(log_dir=str(_RUN_DIR / "logs"), state_dir=str(_RUN_DIR / "state"))
+(_RUN_DIR / "config.yaml").write_text(yaml.safe_dump(_cfg, allow_unicode=True))
+os.environ["RROH_CONFIG"] = str(_RUN_DIR / "config.yaml")
+os.environ["RROH_ENV_FILE"] = str(_RUN_DIR / "no.env")
+for _var in ("TELEGRAM_BRIDGE_URL", "BRIDGE_TOKEN", "TELEGRAM_ALLOWED_USER_IDS"):
+    os.environ.pop(_var, None)
 
 
 class FakeTelegram:

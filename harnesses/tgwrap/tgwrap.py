@@ -65,13 +65,14 @@ def bridge_url() -> str:
     for var in ("TGWRAP_BRIDGE_URL", "TELEGRAM_BRIDGE_URL"):
         if os.environ.get(var):
             return os.environ[var].rstrip("/")
-    return f"http://127.0.0.1:{config.get('bridge.port', 8443)}"
+    return config.bridge_url()
 
 
 def send(text: str) -> bool:
     """Best effort, never raises. Bridge first, Bot API second."""
     try:
-        httpx.post(f"{bridge_url()}/api/send", json={"message": text}, timeout=10).raise_for_status()
+        httpx.post(f"{bridge_url()}/api/send", json={"message": text}, timeout=10,
+                   headers=config.bridge_headers()).raise_for_status()
         return True
     except Exception as exc:  # noqa: BLE001
         log.warning("bridge send failed: {}", exc)

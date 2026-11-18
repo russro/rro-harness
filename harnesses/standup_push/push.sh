@@ -46,7 +46,7 @@ for s in $(tmux ls -F '#{session_name}' 2>/dev/null | grep "^${RROH_SESSION_PREF
     read -r pid cmd < <(tmux list-panes -t "$s" -F '#{pane_pid} #{pane_current_command}' | head -1)
     case "$cmd" in bash|sh|zsh|fish) ;; *) continue ;; esac
     pgrep -P "$pid" >/dev/null 2>&1 && continue
-    run tmux kill-session -t "$s" && killed=$((killed + 1))
+    run tmux kill-session -t "=$s" && killed=$((killed + 1))
 done
 SUMMARY+=("tmux: $killed dead sessions killed")
 

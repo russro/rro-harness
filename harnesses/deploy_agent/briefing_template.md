@@ -51,10 +51,9 @@ from your Telegram messages and your changelog, nothing else.
 - Message the user when you start, at a real milestone or blocker, and when you finish
   (with a short summary). Do not read or answer user messages; that is the manager's job.
 - Prefix every message with `${tag}`. Use the Telegram MCP tools if you have them,
-  otherwise:
+  otherwise (the bridge at ${bridge_url} needs its bearer token; this script adds it):
   ```bash
-  curl -s -X POST ${bridge_url}/api/send -H 'Content-Type: application/json' \
-    -d '{"message": "${tag} your message"}'
+  bash ${rroh_root}/core/notify.sh "${tag} your message"
   ```
 - Keep it short; the user reads on a phone.
 

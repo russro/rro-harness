@@ -91,10 +91,12 @@ class MessageStore:
             )
             self.db.commit()
 
-    def pending(self, limit: int = 50) -> list[dict]:
+    def pending(self, limit: int = 50, after_id: int = 0) -> list[dict]:
+        """Oldest unaddressed user rows; `after_id` skips rows up to that id (the loop uses
+        it to see messages that arrived after the batch it is working on)."""
         return self._rows(
-            "SELECT * FROM messages WHERE addressed=0 AND is_from_bot=0 ORDER BY id ASC LIMIT ?",
-            (limit,),
+            "SELECT * FROM messages WHERE addressed=0 AND is_from_bot=0 AND id>? ORDER BY id ASC LIMIT ?",
+            (after_id, limit),
         )
 
     def mark_addressed(self, row_ids: list[int]) -> int:
@@ -112,6 +114,7 @@ class MessageStore:
         after: str | None = None,
         is_from_bot: int | None = None,
         message_id: int | None = None,
+        chat_id: int | None = None,
     ) -> list[dict]:
         sql, params = "SELECT * FROM messages WHERE 1=1", []
         if after:
@@ -123,6 +126,9 @@ class MessageStore:
         if message_id is not None:
             sql += " AND message_id = ?"
             params.append(message_id)
+        if chat_id is not None:
+            sql += " AND chat_id = ?"
+            params.append(chat_id)
         sql += " ORDER BY id DESC LIMIT ?"
         params.append(limit)
         return self._rows(sql, params)
@@ -135,14 +141,17 @@ class MessageStore:
         rows = self._rows(sql + " LIMIT 1", params)
         return rows[0] if rows else None
 
-    def replies(self, message_id: int) -> list[dict]:
-        return self._rows(
-            "SELECT * FROM messages WHERE reply_to_message_id=? ORDER BY id ASC", (message_id,)
-        )
+    def replies(self, message_id: int, chat_id: int | None = None) -> list[dict]:
+        sql, params = "SELECT * FROM messages WHERE reply_to_message_id=?", [message_id]
+        if chat_id is not None:
+            sql += " AND chat_id=?"
+            params.append(chat_id)
+        return self._rows(sql + " ORDER BY id ASC", params)
 
-    def around(self, message_id: int, window: int = 5) -> list[dict]:
-        """`window` rows before and after a message, in the same chat."""
-        target = self.get(message_id)
+    def around(self, message_id: int, window: int = 5, chat_id: int | None = None) -> list[dict]:
+        """`window` rows before and after a message, in the same chat. Message ids are
+        per chat in Telegram, so pass chat_id when more than one chat is stored."""
+        target = self.get(message_id, chat_id)
         if not target:
             return []
         before = self._rows(

@@ -35,7 +35,7 @@ manager:
   cycle_messages: 8            # messages per persistent session window (1 = stateless)
   pointer_threshold: 2048      # prompts longer than this are written to a file
   prompt_file: core/prompts/manager_prompt.md
-  agent_timeout_s: 0           # 0 = no limit
+  agent_timeout_s: 3600        # kill a hung CLI after an hour (0 = no limit)
   max_invocations_before_restart: 50
   rate_limit_retries: 3
   tmux_session: mgr-manager
@@ -54,6 +54,7 @@ watchdog:
   backoff_base_s: 30
   backoff_max_s: 600
   max_restarts: 20
+  tmux_session: mgr-watchdog
 
 # Multi-bot coordination channel (harnesses/coordination_channel).
 coordination:
