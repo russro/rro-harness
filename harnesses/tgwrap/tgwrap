@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Shim so tgwrap can live on PATH: ln -s "$PWD/harnesses/tgwrap/tgwrap" ~/.local/bin/tgwrap
+# Keeps the caller's working directory; uses the repo's uv environment.
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+exec uv run --quiet --project "$ROOT" python "$ROOT/harnesses/tgwrap/tgwrap.py" "$@"
