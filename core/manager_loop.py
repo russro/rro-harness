@@ -291,6 +291,23 @@ class ManagerLoop:
                 f"## Running agents\n{self.running_agents()}\n\n"
                 f"## Paths\n- handoff: {self.paths.handoff}\n- restart sentinel: {self.paths.restart}")
 
+    def semantic_context(self, msgs: list[dict]) -> str:
+        """Optional module. Runs out-of-process with a hard timeout and its own
+        process group: a slow embedder must never stall or bloat the loop."""
+        if not config.get("semantic_retrieval.enabled", False, self.cfg):
+            return ""
+        cmd = ["uv", "run", "--extra", "semantic", "python", "-m", "optional.semantic_retrieval.semantic", "inject"]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, cwd=config.REPO_ROOT, start_new_session=True)
+        try:
+            out, _ = proc.communicate(json.dumps(msgs), timeout=20)
+            return out.strip()
+        except Exception as e:
+            # `timeout` on `uv run` alone orphans the real python child; kill the group
+            self.kill(proc)
+            log.warning(f"semantic context skipped: {e}")
+            return ""
+
     # -- agent invocation ------------------------------------------------------
 
     def run_agent(self, mode: str, prompt: str) -> tuple[int, str]:
@@ -367,10 +384,13 @@ class ManagerLoop:
             return False
         attach_reply_context(actionable, self.bridge.message)
         mode = self.cycle.mode
+        context = ""
+        if mode == "first":
+            context = "\n\n".join(filter(None, [self.context(), self.semantic_context(actionable)]))
         prompt = build_prompt(
             mode, actionable,
             system=self.system_prompt.read_text() if mode == "first" else "",
-            context=self.context() if mode == "first" else "",
+            context=context,
             nudges=self.nudges, cycle_note=cycle_nudge(self.cycle, self.paths.handoff))
         code, output = self.run_agent(mode, prompt)
         self.bridge.mark(row_ids)  # after the run: a crash mid-run re-delivers the messages
