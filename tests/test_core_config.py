@@ -111,6 +111,7 @@ case "$*" in
       other) echo '{"status":"ok"}' ;;
       *) exit 7 ;;
     esac ;;
+  */api/send*) printf '{"success":%s}\\n' "${FAKE_SEND_OK:-true}" ;;
 esac
 exit 0
 """
@@ -169,9 +170,11 @@ def test_rroh_send_token_not_on_argv(shell_env):
 
 def test_notify_script(shell_env):
     env, tmp = shell_env
-    r = subprocess.run(["bash", str(ROOT / "core/notify.sh"), "[dev — p] hi"], env=env,
-                       capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0 and "/api/send" in calls(tmp)
+    run = lambda **e: subprocess.run(["bash", str(ROOT / "core/notify.sh"), "[dev — p] hi"],  # noqa: E731
+                                     env={**env, **e}, capture_output=True, text=True, timeout=60)
+    assert run().returncode == 0 and "/api/send" in calls(tmp)
+    r = run(FAKE_SEND_OK="false")  # bridge up, Telegram refused
+    assert r.returncode == 1 and "refused" in r.stderr
 
 
 def run_watchdog(env, **extra):

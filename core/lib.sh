@@ -40,13 +40,14 @@ rroh_log() {
     echo "$line" >&2
 }
 
-# rroh_send <message> [chat_id] [bridge_url] [wake]  → POST /api/send; returns curl's status
+# rroh_send <message> [chat_id] [bridge_url] [wake]  → POST /api/send; 0 only if Telegram took it
 rroh_send() {
     local msg="$1" chat_id="${2:-}" url="${3:-$(rroh_bridge_url)}" wake="${4:-}"
     local payload
     payload=$(python3 -c 'import json,sys; d={"message":sys.argv[1]}; sys.argv[2] and d.update(chat_id=sys.argv[2]); sys.argv[3] and d.update(wake=True); print(json.dumps(d))' "$msg" "$chat_id" "$wake")
+    # the bridge answers 200 {"success":false} when Telegram rejects the send
     rroh_bridge_curl -sf --connect-timeout 5 --max-time 30 -X POST "$url/api/send" \
-        -H 'Content-Type: application/json' -d "$payload" >/dev/null 2>&1
+        -H 'Content-Type: application/json' -d "$payload" 2>/dev/null | grep -q '"success":true'
 }
 
 # rroh_notify <message> [chat_id] [bridge_url]  → like rroh_send, never fails the caller
