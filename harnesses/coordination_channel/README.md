@@ -37,8 +37,7 @@ Rules, each in code (`channel.py`) and in the prompt:
 
 ```bash
 CUR=$(uv run python -m harnesses.coordination_channel.comms_wait cursor)
-curl -s -X POST http://127.0.0.1:8443/api/send -H 'Content-Type: application/json' \
-  -d "{\"chat_id\": \"$TELEGRAM_CHANNEL_CHAT_ID\", \"message\": \"🤖 @your_bot: @other_bot is gpu-node-1 free tonight?\"}"
+bash core/notify.sh "🤖 @your_bot: @other_bot is gpu-node-1 free tonight?" "$TELEGRAM_CHANNEL_CHAT_ID"
 uv run python -m harnesses.coordination_channel.comms_wait wait "$CUR" --from-peer other_bot --timeout 600
 ```
 

@@ -13,14 +13,26 @@ watchdog.
 
 | File | What it does |
 |---|---|
-| `bridge.py` | Long-polls Telegram, stores every message, HTTP API (`/api/send`, `/api/messages/pending`, `/api/messages/around/{id}`, ...). Stamps `[Name \| backend:model]` on outgoing messages. |
+| `bridge.py` | Long-polls Telegram, stores every message, HTTP API (`/api/send`, `/api/messages/pending`, `/api/messages/around/{id}`, ...). Bearer-token auth on every route but `/api/health`, localhost-only `Host`. Stamps `[Name \| backend:model]` on outgoing messages; splits replies over Telegram's 4096-char limit. |
 | `store.py` | SQLite schema + queries. Pending queue = `addressed=0 AND is_from_bot=0`. |
 | `mcp_server.py` | `send_message`, `notify_user`, `send_file`, `get_message_context`, `get_replies_to_message`, `list_messages`, `list_downloads`. |
 | `manager_loop.py` | Polls, filters, builds the prompt, runs the CLI, tracks session windows, handles `/stop`, errors, restarts. |
 | `prompts/manager_prompt.md` | System prompt for the first message of each window. |
-| `watchdog.sh` | Restarts a stale manager or dead bridge with exponential backoff. |
-| `start.sh` | Starts bridge, loop, watchdog (and the backup pair with `--backup`) in tmux. |
-| `config.py`, `lib.sh`, `log.py` | Config loader, shell helpers, loguru setup. |
+| `watchdog.sh` | Restarts a stale manager (exponential backoff between restarts) or a dead bridge (on every check, alerting after 3 in a row). |
+| `start.sh` | Generates `BRIDGE_TOKEN` if missing, then starts bridge, loop, watchdog (and the backup pair with `--backup`) in tmux. |
+| `notify.sh` | One-line send for scripts and agents without the MCP tools. |
+| `config.py`, `lib.sh`, `log.py` | Config loader (bridge URL + token helpers), shell helpers, loguru setup. |
+
+## Bridge API security
+Every route except `/api/health` requires `Authorization: Bearer $BRIDGE_TOKEN`. The MCP
+server, the loop, `rroh_notify`/`rroh_send` and the harness clients read the token from
+`.env` themselves; the shell helpers pass it to curl on stdin, so it never appears in `ps`.
+Requests whose `Host` is not `127.0.0.1`/`localhost`/`::1` (or `bridge.host`) get 403, which
+defeats DNS rebinding. `/api/health` returns `"service": "rro-harness-bridge"`; `start.sh`
+and the watchdog check for it, so another program on the port doesn't pass as the bridge.
+Group/channel messages from users not in `TELEGRAM_ALLOWED_USER_IDS` (when set) are dropped
+before they are stored. Telegram message ids are per chat: `around`, `replies` and
+`/api/messages?message_id=` take a `chat_id`, and the loop passes it.
 
 ## Why a bridge
 Telegram allows one `getUpdates` consumer per token. With several agents each running an MCP
@@ -96,10 +108,21 @@ written by the agent.
   posts that start with our own `coordination.sign_as`. See `harnesses/coordination_channel`.
 - **Manager loop died on start in a restart loop.** A shell version referenced a variable
   before setting it under `set -u`; the heartbeat writer never started, so the watchdog
-  restarted it forever. The Python loop starts the heartbeat thread first.
+  restarted it forever. The Python loop beats first thing in `run()`.
+- **Heartbeat kept ticking while the loop hung** (found in the pre-publication audit). A
+  heartbeat thread proves the process exists, not that the loop moves. The heartbeat is
+  now touched from the main loop and from `run_agent`'s wait loop, so a wedged loop goes
+  stale and the watchdog restarts it.
+- **`/stop` ignored behind a full batch** (audit). The stop check read the 10 oldest pending
+  rows, which were the batch being worked on. It now looks only at rows newer than the batch,
+  every 3 s on a monotonic clock. A bare `/stop` with nothing running is consumed without
+  invoking the agent.
 - **CLI hangs with no output.** The production loop also watches stream growth and kills on
-  idle + CLOSE_WAIT sockets / `epoll_wait` / hung `git-remote-https` children. Not ported here;
-  `manager.agent_timeout_s` and the watchdog cover the common case.
+  idle + CLOSE_WAIT sockets / `epoll_wait` / hung `git-remote-https` children. Not ported here.
+  `manager.agent_timeout_s` (default 3600 s; 0 disables it) kills the CLI's process group;
+  the watchdog only notices if the loop itself stops moving.
 - **Long-running loop degrades.** `manager.max_invocations_before_restart` re-execs the loop;
   touching `state/manager_restart` does the same on demand (the agent is told to use the
-  sentinel and never kill its own tmux session).
+  sentinel and never kill its own tmux session). The sentinel is checked between
+  invocations, not during one: the agent usually writes it mid-run, and killing that run
+  would lose its reply.

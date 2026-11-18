@@ -32,8 +32,8 @@ manager ──rworker submit──> allowlist check ──> ssh/http ──> rem
 
 Config: `hosts.remote_worker.ssh` / `.url`, and the `remote_worker` section
 (`transport`, `remote_root`, `ledger`, `results_dir`, `poll_interval_s`, `allowlist`,
-optional `denylist`). Env: `RWORKER_TOKEN` (bearer token, HTTP transport only),
-`TELEGRAM_BRIDGE_URL` (else `bridge.port` on localhost).
+optional `denylist`). Env: `RWORKER_TOKEN` (bearer token, HTTP transport only). Notifications
+go to the bridge at `bridge.port` with `BRIDGE_TOKEN` from `.env`.
 
 ```bash
 ln -s "$PWD/harnesses/remote_worker/rworker" ~/.local/bin/rworker

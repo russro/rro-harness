@@ -47,8 +47,7 @@ Write your results to results/COLLECT.md. Its LAST line must be:
 VERDICT: <pass|fail|partial> <one-line reason>
 The pipeline treats the node as done only once that line exists.
 Notify on start, on blockers, and on completion (send_message; if MCP is unavailable:
-curl -s -X POST http://127.0.0.1:8443/api/send -H 'Content-Type: application/json' \
-  -d '{"message": "[collector - my-project] <message>"}').
+bash ~/rro-harness/core/notify.sh "[collector - my-project] <message>").
 ```
 
 ## Failure modes

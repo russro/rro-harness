@@ -28,7 +28,7 @@ tgwrap --notify-start --label sweep-a -- uv run train.py --cfg a.yaml
 ln -s ~/projects/rro-harness/harnesses/tgwrap/tgwrap ~/.local/bin/tgwrap
 ```
 Target, first match wins: `$TGWRAP_BRIDGE_URL`, `$TELEGRAM_BRIDGE_URL`, then
-`http://127.0.0.1:<bridge.port>` from config. If the bridge POST fails it tries the Bot
+`http://127.0.0.1:<bridge.port>` from config, with `BRIDGE_TOKEN` from `.env`. If the bridge POST fails it tries the Bot
 API directly with `$TELEGRAM_TOKEN` + `$TELEGRAM_CHAT_ID` (useful on GPU nodes with no
 bridge but outbound HTTPS). If both fail it prints `NOTIFICATION NOT DELIVERED` on stderr.
 

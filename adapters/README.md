@@ -36,15 +36,15 @@ Other CLIs (opencode, aider, goose, ...) fit if they meet the five requirements 
 ## Attaching the Telegram MCP server
 
 Same server for every CLI; only the config file differs. Use `--directory` so `-m core...`
-resolves no matter where the CLI starts it.
+resolves no matter where the CLI starts it. The server reads the bridge port from
+`config.yaml` and `BRIDGE_TOKEN` from `.env` itself; don't put either in the CLI config.
 
 ```json
 {
   "mcpServers": {
     "telegram": {
       "command": "uv",
-      "args": ["run", "--directory", "/path/to/rro-harness", "python", "-m", "core.mcp_server"],
-      "env": {"TELEGRAM_BRIDGE_URL": "http://127.0.0.1:8443"}
+      "args": ["run", "--directory", "/path/to/rro-harness", "python", "-m", "core.mcp_server"]
     }
   }
 }
@@ -59,7 +59,6 @@ Codex uses TOML:
 [mcp_servers.telegram]
 command = "uv"
 args = ["run", "--directory", "/path/to/rro-harness", "python", "-m", "core.mcp_server"]
-env = { TELEGRAM_BRIDGE_URL = "http://127.0.0.1:8443" }
 ```
 
 Or by command: `claude mcp add telegram -- uv run --directory ... python -m core.mcp_server`,
@@ -72,12 +71,12 @@ it is also the fallback when an MCP server fails to start:
 
 ```markdown
 You have no Telegram tools. Send progress with:
-  curl -sf -X POST http://127.0.0.1:8443/api/send -H 'Content-Type: application/json' \
-    -d '{"message": "[<role> | <project>] <text>"}'
+  bash /path/to/rro-harness/core/notify.sh "[<role> | <project>] <text>"
 Never read or answer user messages; the manager does that.
 ```
 
-In shell wrappers use `rroh_notify` from `core/lib.sh`, which builds the JSON safely.
+`notify.sh` adds the bridge's bearer token from `.env`. In shell wrappers use `rroh_notify`
+from `core/lib.sh`, which builds the JSON safely and does the same.
 
 ## Per-CLI notes
 
