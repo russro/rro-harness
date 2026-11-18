@@ -128,7 +128,7 @@ supervisor:                      # harnesses/supervisor; one entry per loop unde
   defaults:
     backend: claude
     model: opus
-    timeout_min: 50              # hard cap per tick; keep it under the cron interval
+    timeout_min: 25              # hard cap per tick; keep it under the cron interval (*/30 → 25)
     usage_gate: true             # skip the tick while harnesses/usage_gate says paused
     notify_on_success: false     # the tick pings for itself; the wrapper pings on failure/timeout
     remove_cron_on_done: true    # state file starting with "DONE" removes the loop's cron line

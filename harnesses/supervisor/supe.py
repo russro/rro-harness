@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo root
 from core import config  # noqa: E402
 
 DEFAULTS = {
-    "backend": "claude", "model": "opus", "timeout_min": 50, "usage_gate": True,
+    "backend": "claude", "model": "opus", "timeout_min": 25, "usage_gate": True,
     "notify_on_success": False, "remove_cron_on_done": True, "last_tick_lines": 40,
 }
 
