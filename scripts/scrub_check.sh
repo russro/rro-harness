@@ -30,12 +30,18 @@ for f in "${FILES[@]}"; do [ -f "$f" ] && EXISTING+=("$f"); done
 FILES=("${EXISTING[@]}")
 [ "${#FILES[@]}" -eq 0 ] && { echo "scrub_check: no files"; exit 0; }
 
+# The copyright holder's name in LICENSE is meant to be public: LICENSE skips the
+# personal denylist (2.), never the generic secret checks (1.) or gitleaks (3.).
+DENYLIST_EXEMPT='^LICENSE$'
+mapfile -t DENY_FILES < <(printf '%s\n' "${FILES[@]}" | grep -Ev "$DENYLIST_EXEMPT")
+CHECK_FILES=("${FILES[@]}")
+
 ALLOW='scrub:allow|@([a-z0-9-]+\.)*example\.(com|org|net)|@users\.noreply\.github\.com'
 
 check() {  # check <label> <grep -E pattern> [extra grep args]
     local label="$1" pattern="$2"; shift 2
     local hits
-    hits=$(grep -nIE "$@" -e "$pattern" -- "${FILES[@]}" 2>/dev/null \
+    hits=$(grep -nIE "$@" -e "$pattern" -- "${CHECK_FILES[@]}" 2>/dev/null \
         | grep -Ev "$ALLOW" || true)
     if [ -n "$hits" ]; then
         echo "FAIL [$label]"
@@ -53,10 +59,12 @@ check "home-path"        '/(home|Users)/[a-z][a-z0-9_-]+/' -i
 
 # --- local denylist ----------------------------------------------------------
 if [ -f "$DENYLIST" ]; then
+    CHECK_FILES=("${DENY_FILES[@]}")
     while IFS= read -r pat || [ -n "$pat" ]; do
         [[ -z "$pat" || "$pat" =~ ^# ]] && continue
         check "denylist:$pat" "$pat" -i
     done < "$DENYLIST"
+    CHECK_FILES=("${FILES[@]}")
 else
     echo "warn: $DENYLIST missing — copy scripts/scrub_denylist.example.txt and fill in your own terms"
 fi
