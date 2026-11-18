@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# rworker CLI shim. Symlink onto PATH: ln -s "$PWD/harnesses/remote_worker/rworker" ~/.local/bin/rworker
+set -u
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+exec uv run --quiet --project "$ROOT" python "$ROOT/harnesses/remote_worker/rworker.py" "$@"

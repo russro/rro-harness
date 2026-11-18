@@ -1,0 +1,59 @@
+# Backend routing for the manager loop and subagent deploys.
+#
+# The invoke templates (first / continue / health_check / *_patterns) live in the `backends:`
+# section of config.example.yaml; that section is canonical. This file adds the routing layer
+# on top. Every `backend:` below must be a key there. See adapters/README.md.
+#
+# Algorithm (per invocation):
+#   1. Walk `priority` top to bottom.
+#   2. Skip a backend whose health_check fails (CLI missing, not logged in): all its combos.
+#   3. Skip a combo "backend:model" whose exhausted_until (state_file) is in the future.
+#   4. Run the first combo left. If it exits non-zero AND its output matches the backend's
+#      rate_limit_patterns, mark that combo (and its family, below) exhausted for
+#      cooldown_s and retry from step 1. auth_patterns → alert the user, skip the backend.
+#   5. Nothing left → tell the user which combos are exhausted until when, and wait.
+#
+# Override the order at runtime: BACKEND_PRIORITY="codex:gpt-5-codex,claude:opus"
+
+priority:
+  - backend: claude
+    model: opus
+    label: Claude Code + Opus      # shown in the reply prefix: [Manager | claude:opus]
+  - backend: claude
+    model: sonnet
+  - backend: codex
+    model: gpt-5-codex
+  - backend: kimi
+    model: kimi-code/k3
+  - backend: gemini
+    model: gemini-2.5-pro
+
+exhaustion:
+  state_file: state/backend_state.json   # {"claude:opus": {"exhausted_until": 1763500000, "reason": "rate_limit"}}
+  cooldown_s:                             # first guess; use the reset time from the error when it has one
+    claude: 3600
+    codex: 300
+    gemini: 60
+    kimi: 300
+  # Models that draw on one rate-limit pool. Exhausting one marks the whole group, so the
+  # router doesn't burn a retry on a sibling that will fail the same way. Check your plan;
+  # these are examples.
+  families:
+    claude:
+      - [opus, opusplan]
+    cursor:
+      - [opus-4.6, opus-4.6-thinking]
+      - [sonnet-4.6, sonnet-4.6-thinking]
+
+# Subagent routing by task class. Coordination work needs the Telegram MCP tools and git/tmux
+# judgment, so it stays on MCP-capable, high-trust combos. Pure code / reading tasks can be
+# spread across backends to take pressure off the main rate-limit pool.
+task_classes:
+  coordination:
+    combos: [claude:opus]
+  code:
+    combos: [claude:opus, kimi:kimi-code/kimi-for-coding, codex:gpt-5-codex]
+    split: [60, 25, 15]                   # percent; weighted random pick among healthy, non-exhausted combos
+  research:
+    combos: [claude:opus, kimi:kimi-code/k3, gemini:gemini-2.5-pro]
+    split: [60, 30, 10]

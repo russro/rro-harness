@@ -1,0 +1,47 @@
+# Source map for the toy example project. Schema: harnesses/source_mapping/README.md
+# `entries:` must stay the last top-level key; `source_map.py add` appends to it.
+root: ../project
+entries:
+- id: metric_val_acc
+  type: metric
+  value: "0.850"
+  description: Held-out accuracy of the classifier (20 examples)
+  source_script: scripts/eval.py
+  command: uv run python scripts/eval.py
+  source_data: [data/preds.csv]
+  referenced_in: [paper/draft.md:L5]
+  verified: true
+  last_verified: '2026-11-18'
+- id: metric_val_errors
+  type: metric
+  value: "3"
+  match: "3 errors"
+  description: Misclassified held-out examples
+  source_script: scripts/eval.py
+  source_data: [data/preds.csv]
+  referenced_in: [paper/draft.md:L5]
+  verified: true
+  last_verified: '2026-11-18'
+- id: fig_acc_by_epoch
+  type: figure
+  description: Figure 1, accuracy by epoch
+  source_script: scripts/plot_acc.py
+  output_artifacts: [figures/acc_by_epoch.svg]
+  referenced_in: [paper/draft.md:L8]
+  match: acc_by_epoch.svg
+  verified: true
+  last_verified: '2026-11-18'
+- id: cite_doe2020
+  type: citation
+  description: Prior result on small benchmarks
+  external_source: {authors: Doe et al., year: 2020, title: Placeholder citation, doi: 10.0000/example}
+  referenced_in: [paper/draft.md:L13]
+  match: Doe et al., 2020
+- id: claim_beats_baseline
+  type: claim
+  description: The classifier beats the majority-class baseline
+  evidence: [metric_val_acc, cite_doe2020]
+  referenced_in: [paper/draft.md:L12]
+  match: majority-class baseline
+  verified: false
+  resolution_needed: no_source_found
