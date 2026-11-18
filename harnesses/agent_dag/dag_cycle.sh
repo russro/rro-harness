@@ -27,12 +27,9 @@ launched=$(dag scan "$SPEC" --launch); rc=$?
 [ -n "$launched" ] && rroh_notify "[agent-dag $DAG_NAME] launched: $launched"
 [ $rc -ne 0 ] && rroh_notify "[agent-dag $DAG_NAME] a launch failed, see logs/agent_dag.log"
 
-alerts=$(dag watchdog "$SPEC")
-if [ -n "$alerts" ]; then
-    # one alert per node per day, not one per tick
-    key="$MDIR/.alerted_$(date +%F)_$(echo "$alerts" | md5sum | cut -c1-8)"
-    [ -f "$key" ] || { rroh_notify "$alerts"; touch "$key"; }
-fi
+# one alert per node per kind per day, not one per tick (dedupe lives in dag.py)
+alerts=$(dag watchdog "$SPEC" --once-per-day)
+[ -n "$alerts" ] && rroh_notify "$alerts"
 
 # all nodes done → notify once and retire
 if dag status "$SPEC" | python3 -c 'import json,sys; sys.exit(0 if all(n["done"] for n in json.load(sys.stdin)) else 1)'; then

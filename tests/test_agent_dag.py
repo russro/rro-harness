@@ -108,6 +108,13 @@ def test_silent_failure_and_stuck(env):
     assert st["a"].stuck and not st["a"].silent_failure
     assert len(D.alerts(dag, st)) == 1
 
+    # audit #19: the age in the text changes every tick; dedupe on node + kind + date
+    assert len(D.unsent_today(dag, st, today="2026-01-01")) == 1
+    os.utime(m, (old - 360, old - 360))  # 0.1h older: different text
+    st = D.compute_states(dag, running=lambda d, n: True, cfg=CFG)
+    assert D.unsent_today(dag, st, today="2026-01-01") == []
+    assert len(D.unsent_today(dag, st, today="2026-01-02")) == 1
+
     # within the grace window a missing session is not yet a failure
     m.touch()
     st = D.compute_states(dag, running=never, cfg=CFG)

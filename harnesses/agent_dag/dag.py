@@ -11,6 +11,7 @@ A node is DEPLOYED once its marker exists: <state_dir>/agent_dag/<dag name>/<nod
     uv run python -m harnesses.agent_dag.dag status   SPEC          # JSON per node
     uv run python -m harnesses.agent_dag.dag scan     SPEC [--launch]
     uv run python -m harnesses.agent_dag.dag watchdog SPEC          # prints alerts, exit 3 if any
+    uv run python -m harnesses.agent_dag.dag watchdog SPEC --once-per-day   # only alerts not sent today
     uv run python -m harnesses.agent_dag.dag reset    SPEC NODE     # delete marker → relaunchable
 """
 
@@ -265,14 +266,35 @@ def launch(dag: Dag, nid: str, cfg: dict, log) -> bool:
     return True
 
 
-def alerts(dag: Dag, states: dict[str, NodeState]) -> list[str]:
+def keyed_alerts(dag: Dag, states: dict[str, NodeState]) -> list[tuple[str, str]]:
+    """(dedupe key, text). The key is node + kind only: the text carries the age, which
+    changes every tick, so it must not be part of the key."""
     out = []
     for nid, s in states.items():
         if s.silent_failure:
-            out.append(f"[agent-dag {dag.name}] {nid}: session gone, no done file "
-                       f"({dag.nodes[nid].done}). Check the agent log; `dag reset` to relaunch.")
+            out.append((f"{nid}.silent", f"[agent-dag {dag.name}] {nid}: session gone, no done file "
+                        f"({dag.nodes[nid].done}). Check the agent log; `dag reset` to relaunch."))
         if s.stuck:
-            out.append(f"[agent-dag {dag.name}] {nid}: running {s.deployed_age_s / 3600:.1f}h, over its limit.")
+            out.append((f"{nid}.stuck",
+                        f"[agent-dag {dag.name}] {nid}: running {s.deployed_age_s / 3600:.1f}h, over its limit."))
+    return out
+
+
+def alerts(dag: Dag, states: dict[str, NodeState]) -> list[str]:
+    return [text for _, text in keyed_alerts(dag, states)]
+
+
+def unsent_today(dag: Dag, states: dict[str, NodeState], today: str | None = None) -> list[str]:
+    """Alerts not yet sent today (one per node per kind per day); records them as sent."""
+    today = today or time.strftime("%Y-%m-%d")
+    mdir = marker_dir(dag)
+    mdir.mkdir(parents=True, exist_ok=True)
+    out = []
+    for key, text in keyed_alerts(dag, states):
+        flag = mdir / f".alerted_{today}_{key}"
+        if not flag.exists():
+            flag.touch()
+            out.append(text)
     return out
 
 
@@ -282,6 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("spec", type=Path)
     ap.add_argument("node", nargs="?")
     ap.add_argument("--launch", action="store_true", help="scan: actually call deploy_agent.sh")
+    ap.add_argument("--once-per-day", action="store_true",
+                    help="watchdog: print only alerts not already printed today (node + kind)")
     a = ap.parse_args(argv)
 
     from core.log import setup
@@ -308,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps([asdict(s) for s in states.values()], indent=1))
         return 0
     if a.cmd == "watchdog":
-        lines = alerts(dag, states)
+        lines = unsent_today(dag, states) if a.once_per_day else alerts(dag, states)
         print("\n".join(lines))
         return 3 if lines else 0
     plan = launch_plan(dag, states, cfg)

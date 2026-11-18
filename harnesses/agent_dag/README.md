@@ -37,7 +37,8 @@ uv run python -m harnesses.agent_dag.dag scan my_dag.yaml       # dry: prints wh
 ```
 
 ## Prompt snippets
-Footer appended to every node briefing:
+End every node's briefing file with a footer like this one (`dag.py` does not add it; the
+briefing is passed to `deploy_agent.sh` as written):
 ```text
 This briefing is self-contained. Do not assume anything from earlier stages beyond the
 files named here.
