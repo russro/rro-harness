@@ -14,8 +14,8 @@ config.yaml
 scripts/scrub_denylist.txt
 
 # runtime state
-logs/
-data/
-state/
+/logs/
+/data/
+/state/
 .venv/
 .pytest_cache/
