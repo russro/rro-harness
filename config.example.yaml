@@ -1,0 +1,135 @@
+# rro-harness configuration. Copy to config.yaml (gitignored) and edit.
+# Secrets (bot tokens, chat IDs) live in .env, never here.
+# Relative paths resolve against the repo root. "~" is expanded.
+
+# Directory the manager agent runs in (its CLAUDE.md / AGENTS.md lives here).
+workspace: ~/my-workspace
+# Heartbeats, pidfiles, handoff notes, sentinels. Keep it out of /tmp if you
+# want handoffs to survive a reboot.
+state_dir: state
+log_dir: logs
+
+bot:
+  display_name: Manager        # prefix the bridge puts on manager replies: [Manager | claude:opus]
+  username: your_bot           # Telegram handle without "@"; group/channel messages must mention it
+
+bridge:
+  host: 127.0.0.1
+  port: 8443
+  db: data/bridge/messages.db
+  download_dir: data/bridge/downloads
+  relay_url: ""                # optional HTTP relay if api.telegram.org is blocked
+  dedup_window_s: 10
+
+backup:
+  # Second bot + bridge + loop. Different token, separate DB. Used when the
+  # primary is wedged or rate-limited, and as the alert path for the watchdog.
+  port: 8444
+  db: data/bridge_backup/messages.db
+  display_name: Manager-Backup
+
+manager:
+  backend: claude              # key into `backends` below
+  model: opus
+  poll_interval_s: 5
+  cycle_messages: 8            # messages per persistent session window (1 = stateless)
+  pointer_threshold: 2048      # prompts longer than this are written to a file
+  prompt_file: core/prompts/manager_prompt.md
+  agent_timeout_s: 0           # 0 = no limit
+  max_invocations_before_restart: 50
+  rate_limit_retries: 3
+  tmux_session: mgr-manager
+  backup_tmux_session: mgr-manager-backup
+  bridge_tmux_session: mgr-bridge
+  # Extra one-liners appended to every prompt. Put recurring corrections here
+  # instead of in the long system prompt; the end of the prompt gets read.
+  nudges:
+    - "Subagents are fire-and-forget: deploy, confirm, move on. Never poll."
+    - "The user reads on a phone. Keep messages short."
+    - "Before sending text into a live agent's tmux pane, follow harnesses/tmux_send/README.md."
+
+watchdog:
+  check_interval_s: 30
+  stale_after_s: 300
+  backoff_base_s: 30
+  backoff_max_s: 600
+  max_restarts: 20
+
+# Multi-bot coordination channel (harnesses/coordination_channel).
+coordination:
+  sign_as: "🤖 @your_bot"
+  peers:
+    - handle: other_bot
+      role: personal assistant on another machine
+
+# Agent CLIs. Template variables: {model} {prompt} {workspace}.
+# See adapters/README.md for per-CLI notes.
+backends:
+  claude:
+    first: claude --print --dangerously-skip-permissions --model {model} -p {prompt}
+    continue: claude --print --dangerously-skip-permissions --model {model} --continue -p {prompt}
+    health_check: claude --version
+    rate_limit_patterns: ["hit your limit", "rate.limit", "overloaded", "usage limit"]
+    auth_patterns: ["/login", "invalid api key", "authentication"]
+  codex:
+    first: codex exec --full-auto --skip-git-repo-check --model {model} -C {workspace} {prompt}
+    continue: codex exec resume --last --full-auto --skip-git-repo-check --model {model} {prompt}
+    health_check: codex --version
+    rate_limit_patterns: ["rate.limit", "429", "insufficient_quota"]
+    auth_patterns: ["not authenticated", "codex login"]
+  gemini:
+    first: gemini --yolo -m {model} -p {prompt}
+    continue: gemini --yolo -m {model} --resume latest -p {prompt}
+    health_check: gemini --version
+    rate_limit_patterns: ["RESOURCE_EXHAUSTED", "quota", "429"]
+    auth_patterns: ["GEMINI_API_KEY"]
+  kimi:
+    first: kimi --yolo -m {model} -p {prompt}
+    continue: kimi --yolo -m {model} -c {prompt}
+    health_check: kimi -V
+    rate_limit_patterns: ["rate.limit", "quota", "429", "too many requests"]
+    auth_patterns: ["login"]
+
+# --- harness modules -------------------------------------------------------
+
+deploy:
+  session_prefix: agt            # tmux names: agt-<project>-<role>-<n>
+  projects_root: ~/projects
+  default_backend: claude
+  default_model: opus
+
+hosts:
+  gpu_nodes:
+    - name: gpu-node-1
+      ssh: user@gpu-node-1
+      gpus: 8
+      data_root: /data/my-user
+  remote_worker:
+    url: https://worker.example.com
+    ssh: user@worker.example.com
+
+gpu_lease:
+  db: data/gpu_lease.db
+  default_ttl_s: 21600
+
+usage_gate:
+  pause_at_pct: 90               # pause autonomous loops above this 5h/7d usage
+  cache_ttl_s: 1800
+
+mem_guard:
+  slice: agents.slice
+  total_max: 90G
+  per_agent_max: 48G
+
+backup_restic:
+  repository: b2:my-bucket:my-project
+  paths: [~/projects, ~/scratch]
+  max_shrink_pct: 20
+
+semantic_retrieval:
+  enabled: false
+  backend: sentence-transformers  # or "hash" (no deps, for tests)
+  model: sentence-transformers/all-MiniLM-L6-v2
+  index_path: data/semantic/index.npz
+  sources: [learnings/*.md]
+  top_k: 5

@@ -1,0 +1,21 @@
+# agent harness artifacts
+.agent-sessions/
+nohup.out
+.claude/settings.local.json
+CLAUDE.local.md
+__pycache__/
+*.pyc
+.DS_Store
+tgwrap.log
+
+# local config and secrets
+.env
+config.yaml
+scripts/scrub_denylist.txt
+
+# runtime state
+logs/
+data/
+state/
+.venv/
+.pytest_cache/

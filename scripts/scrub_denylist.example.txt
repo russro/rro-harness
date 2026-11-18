@@ -1,0 +1,16 @@
+# Copy to scripts/scrub_denylist.txt (gitignored) and replace with your own terms.
+# One extended regex per line, matched case-insensitively against every file
+# git would commit. Keep the real list local: committing it leaks what it hides.
+#
+# people
+\bjane\b
+\bdoe\b
+# bot handles
+\bjane_[a-z]+_bot\b
+# hosts and domains
+my-lab-gpu-[0-9]+
+internal\.example-corp\.net
+# storage
+my-backup-bucket
+# projects / papers you are not ready to publish
+secret-project-codename

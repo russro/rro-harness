@@ -1,0 +1,27 @@
+[project]
+name = "rro-harness"
+version = "0.1.0"
+description = "Telegram + CLI coding-agent harnesses: bridge, MCP server, manager loop, and operational patterns"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "httpx>=0.27",
+    "loguru>=0.7",
+    "mcp>=1.6",
+    "pyyaml>=6.0",
+    "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+semantic = ["numpy>=1.26", "sentence-transformers>=3.0"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
