@@ -237,7 +237,7 @@ remote_worker:                   # harnesses/remote_worker; host/url from hosts.
   allowlist:
     - "uv run python scripts/*"
     - "uv run pytest -q"
-    - "uv run pytest tests/*"          # --basetemp is on the built-in denylist
+    - "uv run pytest -q tests/"        # exact command; a trailing * would let --junitxml/--log-file write anywhere
     - "nvidia-smi"
     - "nvidia-smi --query-gpu=*"       # -f/--filename is on the built-in denylist
     - "df -h*"
