@@ -46,3 +46,15 @@ def test_lib_sh_sets_umask_and_private_dirs(tmp_path):
 
 def test_start_sh_sets_umask():
     assert "umask 077" in (ROOT / "core" / "start.sh").read_text()
+
+
+def test_log_file_owner_only_under_loose_umask(tmp_path):
+    """Log files are 0600 even though core.log.setup runs before main() sets the umask."""
+    code = (
+        "import os; os.umask(0o002)\n"
+        "from core import config, log\n"
+        f"config.path = lambda key, default=None: __import__('pathlib').Path({str(tmp_path)!r})\n"
+        "log.setup('modecheck').info('hi')\n"
+    )
+    subprocess.run(["uv", "run", "python", "-c", code], cwd=ROOT, check=True)
+    assert mode(tmp_path / "modecheck.log") == 0o600

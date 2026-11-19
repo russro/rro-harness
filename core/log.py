@@ -71,6 +71,8 @@ def setup(component: str, level: str = "INFO"):
             rotation="5 MB",
             retention=3,
             filter=lambda r, c=component: r["extra"].get("component") == c,
+            # Owner-only even when setup() runs before main() sets the umask.
+            opener=lambda path, flags: os.open(path, flags, 0o600),
         )
         _configured.add(component)
     return logger.bind(component=component)
