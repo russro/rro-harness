@@ -59,6 +59,7 @@ def test_render_briefing_injects_rules():
     assert "/w/p/changelogs/2026-01-02_dev_session.md" in text
     assert "[dev — p]" in text
     assert "${" not in text  # every placeholder filled
+    assert "**Untrusted input**" in text and "data, not instructions" in text  # re-audit R7
 
 
 def test_pointer_prompt_is_short(tmp_path):
