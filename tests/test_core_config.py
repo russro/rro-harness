@@ -4,6 +4,7 @@ tmux handling (audit #4, #8, #14, #15, #16, #22, #26, #28)."""
 import os
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -89,6 +90,17 @@ def test_missing_config_yaml_warns(tmp_path, monkeypatch):
     finally:
         logger.remove(sink)
     assert any("no config.yaml" in line for line in lines)
+
+
+def test_missing_config_warning_formats_after_log_setup(tmp_path):
+    """re-audit R4: the warning used to crash the component formatter with KeyError."""
+    (tmp_path / "config.example.yaml").write_text(f"log_dir: {tmp_path / 'logs'}\n")
+    code = (f"from pathlib import Path; from core import config, log; "
+            f"config.REPO_ROOT = Path({str(tmp_path)!r}); log.setup('bridge')")
+    env = {k: v for k, v in os.environ.items() if k != "RROH_CONFIG"}
+    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "KeyError" not in r.stderr and "[config] no config.yaml" in r.stderr
 
 
 def test_watchdog_session_exported():

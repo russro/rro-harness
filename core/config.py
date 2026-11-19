@@ -155,7 +155,7 @@ def config_path() -> Path:
 
 @lru_cache(maxsize=1)
 def _warn_example() -> None:
-    logger.warning("no config.yaml: using config.example.yaml (workspace ~/my-workspace). "
+    logger.bind(component="config").warning("no config.yaml: using config.example.yaml (workspace ~/my-workspace). "
                    "Copy it to config.yaml and edit, or set $RROH_CONFIG.")
 
 
