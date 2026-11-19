@@ -189,7 +189,8 @@ class TelegramAPI:
             resp = await self.http.post(f"{self.api}/{method}", timeout=timeout, **kw)
             data = resp.json()
         except Exception as e:  # relays return HTML error pages / empty bodies under load
-            log.warning(f"{method} failed: {type(e).__name__}: {e}")
+            # never log `e`: httpx messages carry the request URL, which embeds the token
+            log.warning(f"{method} failed: {type(e).__name__}")
             return None
         if not data.get("ok"):
             log.warning(f"{method} not ok: {str(data)[:200]}")
@@ -235,9 +236,11 @@ class TelegramAPI:
             return False
         try:
             resp = await self.http.get(f"{self.file_api}/{info['file_path']}", timeout=120)
-            resp.raise_for_status()
-        except Exception as e:
-            log.error(f"download failed: {e}")
+        except Exception as e:  # message would include the token-bearing URL
+            log.error(f"download failed: {type(e).__name__}")
+            return False
+        if resp.is_error:
+            log.error(f"download failed: HTTP {resp.status_code}")
             return False
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(resp.content)

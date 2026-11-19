@@ -79,11 +79,13 @@ def send(text: str) -> bool:
     token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if token and chat:
         try:
-            httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                       json={"chat_id": chat, "text": text}, timeout=10).raise_for_status()
-            return True
-        except Exception as exc:  # noqa: BLE001
-            log.warning("bot API send failed: {}", exc)
+            resp = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                              json={"chat_id": chat, "text": text}, timeout=10)
+            if not resp.is_error:
+                return True
+            log.warning("bot API sendMessage failed: HTTP {}", resp.status_code)
+        except Exception as exc:  # noqa: BLE001 - str(exc) would include the token URL
+            log.warning("bot API sendMessage failed: {}", type(exc).__name__)
     # Loud on purpose: a silently missing ping is the failure this tool exists to prevent.
     print(f"tgwrap: NOTIFICATION NOT DELIVERED: {text.splitlines()[0]}", file=sys.stderr)
     return False
