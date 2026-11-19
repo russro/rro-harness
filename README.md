@@ -25,6 +25,8 @@ agent has a shell as you.** That includes:
   in `.env` only. Don't add the bot to a group or channel with members you wouldn't give
   your SSH key to. If you do configure `TELEGRAM_GROUP_CHAT_ID`/`TELEGRAM_CHANNEL_CHAT_ID`,
   set `TELEGRAM_ALLOWED_USER_IDS` so only listed people (and peer bots) can drive the agent.
+  That list applies to groups. Channel posts carry no sender, so in a channel anyone with
+  post rights counts.
   Coordination-channel peers are recognised by a text signature, which anyone in the
   channel can type; that check stops loops, not impersonation.
 - **The bridge HTTP API** (`127.0.0.1:8443`). Every route except `/api/health` needs
