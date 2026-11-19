@@ -106,6 +106,20 @@ def bridge_url(backup: bool = False, cfg: dict | None = None) -> str:
     return f"http://127.0.0.1:{port}"
 
 
+def private_dir(path: Path) -> Path:
+    """Create `path` (and parents) and make the leaf 0700: runtime dirs hold chat history,
+    prompts and logs that other local users must not read. Pre-existing dirs from older runs
+    are tightened too, except $HOME itself."""
+    path = Path(path)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.resolve() != Path.home().resolve():
+        try:
+            path.chmod(0o700)
+        except OSError:
+            pass  # not ours; leave it
+    return path
+
+
 def bridge_token() -> str:
     load_dotenv()
     return os.environ.get("BRIDGE_TOKEN", "")

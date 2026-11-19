@@ -5,6 +5,9 @@
 # and: rroh_log, rroh_notify, rroh_bridge_url, rroh_bridge_curl, rroh_tmux_new.
 # .env wins over the caller's environment (same rule as core/config.py:load_dotenv).
 
+# Runtime files (chat DB, prompts, logs) must not be readable by other local users.
+umask 077
+
 RROH_ROOT="${RROH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 RROH_ENV_FILE="${RROH_ENV_FILE:-$RROH_ROOT/.env}"
 
@@ -18,7 +21,8 @@ if [ -z "${RROH_CONFIG_LOADED:-}" ]; then
     export RROH_CONFIG_LOADED=1
 fi
 
-mkdir -p "${RROH_LOG_DIR:-$RROH_ROOT/logs}" "${RROH_STATE_DIR:-$RROH_ROOT/state}"
+mkdir -p -m 700 "${RROH_LOG_DIR:-$RROH_ROOT/logs}" "${RROH_STATE_DIR:-$RROH_ROOT/state}"
+chmod 700 "${RROH_LOG_DIR:-$RROH_ROOT/logs}" "${RROH_STATE_DIR:-$RROH_ROOT/state}" 2>/dev/null || true
 
 # Same derivation as core/config.py:bridge_url (bridge.port; $TELEGRAM_BRIDGE_URL overrides)
 rroh_bridge_url() {

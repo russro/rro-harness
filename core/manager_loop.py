@@ -194,7 +194,7 @@ def pointer_prompt(prompt: str, threshold: int, prompt_dir: Path) -> str:
     file and pass a one-line pointer; task completion went up noticeably."""
     if len(prompt) <= threshold:
         return prompt
-    prompt_dir.mkdir(parents=True, exist_ok=True)
+    config.private_dir(prompt_dir)
     path = prompt_dir / f"prompt_{datetime.now(timezone.utc):%Y%m%d_%H%M%S_%f}.md"
     path.write_text(prompt)
     return f"Read your full instructions at {path} and respond to the Telegram messages described there."
@@ -230,7 +230,7 @@ class Paths:
     suffix: str
 
     def __post_init__(self):
-        self.state.mkdir(parents=True, exist_ok=True)
+        config.private_dir(self.state)
 
     def __getattr__(self, name: str) -> Path:
         files = {"heartbeat": "heartbeat", "handoff": "handoff.md", "restart": "restart",
@@ -331,7 +331,7 @@ class ManagerLoop:
         cmd = render_command(self.backend[mode], prompt=pointer_prompt(prompt, self.threshold, self.paths.prompts),
                              model=self.model, workspace=str(self.workspace))
         self.bridge.set_tag(self.tag)
-        self.stream_log.parent.mkdir(parents=True, exist_ok=True)
+        config.private_dir(self.stream_log.parent)
         log.info(f"invoke {self.tag} mode={mode} cycle={self.cycle.pos + 1}/{self.cycle.size}")
         with open(self.stream_log, "w") as out:
             # own process group so /stop and timeouts reach the CLI's tool children too
@@ -448,6 +448,7 @@ class ManagerLoop:
 
 
 def main() -> None:
+    os.umask(0o077)  # prompt files and stream logs carry chat history
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backup", action="store_true")
     ap.add_argument("--once", action="store_true", help="process one poll and exit (smoke test)")

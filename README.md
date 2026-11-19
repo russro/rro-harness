@@ -32,6 +32,9 @@ agent has a shell as you.** That includes:
   with a non-localhost `Host` header are refused, which stops DNS rebinding from a browser.
   Other local users can still reach the port, so the token is what stands between them and
   `POST /api/send {"wake": true}`. Keep `.env` mode 600 and keep `bridge.host` on 127.0.0.1.
+- **Files on disk.** The chat DB, prompt files and logs hold your chat history. The bridge,
+  the manager loop and `core/start.sh` run with umask 077, and runtime dirs (`logs/`,
+  `state/`, the DB and download dirs) are created 0700, so other local users can't read them.
 - **What the agent reads.** Web pages, downloaded files, job logs, issue text and channel
   posts can contain instructions. `core/prompts/manager_prompt.md` tells the agent to treat
   them as data; that lowers the risk but no prompt removes it.

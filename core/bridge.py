@@ -242,7 +242,7 @@ class TelegramAPI:
         if resp.is_error:
             log.error(f"download failed: HTTP {resp.status_code}")
             return False
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        config.private_dir(dest.parent)
         dest.write_bytes(resp.content)
         return True
 
@@ -513,6 +513,7 @@ def create_app(settings: Settings, tg=None, store: MessageStore | None = None, p
 
 
 def main() -> None:
+    os.umask(0o077)  # messages.db, downloads, logs: owner-only
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backup", action="store_true", help="run the backup bot (TELEGRAM_*_BACKUP)")
     args = ap.parse_args()

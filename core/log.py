@@ -62,7 +62,7 @@ def setup(component: str, level: str = "INFO"):
             logger.configure(extra={"component": "-"}, patcher=_patch)
             logger.add(sys.stderr, level=level, format=_formatter(_STDERR_FMT), diagnose=False)
         log_dir = config.path("log_dir", "logs")
-        log_dir.mkdir(parents=True, exist_ok=True)
+        config.private_dir(log_dir)
         logger.add(
             log_dir / f"{component}.log",
             level=level,

@@ -8,6 +8,7 @@
 # Session names come from config.yaml (manager.*_tmux_session).
 
 set -u
+umask 077  # chat DB, prompts and logs are owner-only (lib.sh sets it too)
 # Generate the bridge API token on first run (before lib.sh sources .env).
 (cd "$(dirname "$0")/.." && uv run --quiet python -m core.config ensure-token)
 source "$(dirname "$0")/lib.sh"
