@@ -132,14 +132,24 @@ def bridge_headers() -> dict[str, str]:
 
 
 def ensure_bridge_token(path: Path | None = None) -> bool:
-    """Append a random BRIDGE_TOKEN to .env if it has none. Returns True if one was added."""
+    """Give .env a random BRIDGE_TOKEN if it has none (filling an empty `BRIDGE_TOKEN=` line
+    in place, else appending). .env ends up 0600 either way. Returns True if one was added."""
     path = path or env_file()
+    # Create owner-only from the start; tighten an existing file even if nothing changes.
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+    path.chmod(0o600)
     if parse_dotenv(path).get("BRIDGE_TOKEN"):
         return False
-    existing = path.read_text() if path.exists() else ""
-    sep = "" if not existing or existing.endswith("\n") else "\n"
-    path.write_text(f"{existing}{sep}BRIDGE_TOKEN={secrets.token_urlsafe(32)}\n")
-    path.chmod(0o600)
+    line = f"BRIDGE_TOKEN={secrets.token_urlsafe(32)}"
+    lines = path.read_text().splitlines()
+    for i, old in enumerate(lines):
+        if old.strip().partition("=")[0].strip() == "BRIDGE_TOKEN":
+            lines[i] = line
+            break
+    else:
+        lines.append(line)
+    with open(path, "w") as f:  # truncating an existing file keeps its 0600 mode
+        f.write("\n".join(lines) + "\n")
     return True
 
 

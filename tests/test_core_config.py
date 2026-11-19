@@ -43,6 +43,23 @@ def test_ensure_bridge_token(tmp_path):
     assert config.parse_dotenv(env)["BRIDGE_TOKEN"] == token
 
 
+def test_ensure_bridge_token_fills_empty_line_and_fixes_mode(tmp_path):
+    """re-audit R5: no duplicate BRIDGE_TOKEN line; new and existing .env end up 0600."""
+    env = tmp_path / ".env"
+    env.write_text("TELEGRAM_TOKEN=x\nBRIDGE_TOKEN=\n# comment\n")
+    env.chmod(0o664)
+    assert config.ensure_bridge_token(env) is True
+    lines = env.read_text().splitlines()
+    assert sum(ln.startswith("BRIDGE_TOKEN=") for ln in lines) == 1 and lines[2] == "# comment"
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    env.chmod(0o644)
+    assert config.ensure_bridge_token(env) is False
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    fresh = tmp_path / "new.env"
+    assert config.ensure_bridge_token(fresh) is True
+    assert stat.S_IMODE(fresh.stat().st_mode) == 0o600
+
+
 def test_bridge_url_from_port(monkeypatch):
     monkeypatch.delenv("TELEGRAM_BRIDGE_URL", raising=False)
     cfg = {"bridge": {"port": 9123}, "backup": {"port": 9124}}
