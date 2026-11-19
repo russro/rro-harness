@@ -19,8 +19,11 @@ manager ──rworker submit──> allowlist check ──> ssh/http ──> rem
 - **submit** checks the exact command string it will run against an allowlist of
   whole-command globs. Anything else exits 4 `needs_approval`, as does every compound
   command (`;`, `&&`, `|`, redirects, `$(...)`, embedded newlines or other control
-  characters) and any `..` path component, whatever the globs say. It runs only with `--yes`
-  after the user said so.
+  characters), any command with quotes, backslashes, braces, `$` or glob characters (bash
+  would run something other than the matched string), and any `..` path component. The
+  manager is told to pass `--yes` only after the user approved that command, but the agent
+  can pass it itself: the allowlist catches an agent's mistakes, not a hostile agent (see
+  below and the security model in the main README).
 - **watch** (tmux or systemd) polls open jobs every `poll_interval_s` and posts
   `[rworker] <title>: done, exit 0 (job ...)` through the bridge. The manager never polls.
 - **cancel** kills the job's process group on the remote (jobs start under `setsid`) and
@@ -110,6 +113,9 @@ Manager CLAUDE.md:
 
 The allowlist limits what a confused or prompt-injected agent can do by accident. It is not a
 sandbox: `uv run python scripts/*` still runs any script in that directory, and a program
-on the allowlist may have its own flags that write files (`git log --output=` is denied by
-default for that reason; check the flags of anything you add). Use a separate
-account or container on the remote for real isolation.
+on the allowlist may have its own flags that write files or run code (`git log --output=`,
+`pytest --basetemp=` and `nvidia-smi -f` are denied by default for that reason; check the
+flags of anything you add, and prefer exact commands over a trailing `*`). An agent running
+with skip-permissions can also pass `--yes` itself or `ssh` to the worker directly, so the
+allowlist is not a control against a hostile or hijacked agent. Use a separate account or
+container on the remote for real isolation.

@@ -231,12 +231,15 @@ remote_worker:                   # harnesses/remote_worker; host/url from hosts.
   ledger: data/remote_worker/jobs.jsonl
   results_dir: data/remote_worker/results
   poll_interval_s: 60            # `rworker watch`
-  # Whole-command globs that run without asking. Compound commands (; && | > $() newline)
-  # and ".." path components never match.
+  # Whole-command globs that run without asking. Compound commands (; && | > $() newline),
+  # quotes/backslashes/braces/$/glob characters and ".." path components never match.
+  # A trailing * also accepts any extra flags, so keep globs narrow.
   allowlist:
     - "uv run python scripts/*"
-    - "uv run pytest*"
-    - "nvidia-smi*"
+    - "uv run pytest -q"
+    - "uv run pytest tests/*"          # --basetemp is on the built-in denylist
+    - "nvidia-smi"
+    - "nvidia-smi --query-gpu=*"       # -f/--filename is on the built-in denylist
     - "df -h*"
     - "du -sh *"
     - "ls *"

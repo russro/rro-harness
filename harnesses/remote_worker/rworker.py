@@ -49,11 +49,16 @@ DEFAULT_DENY = [
     r"\brm\s+-[a-zA-Z]*[rf]", r"\bsudo\b", r"\bgit\s+push\b", r"\bgit\s+reset\s+--hard\b", r"\bmkfs",
     r"\bdd\s+if=", r"\bshutdown\b", r"\breboot\b", r"\bchmod\s+-R\b", r"\bcurl\b.*\|\s*(ba)?sh", r">\s*/dev/sd",
     r"--output\b",  # git log/diff --output=FILE writes anywhere
+    r"--basetemp\b",  # pytest --basetemp=DIR wipes DIR
+    r"(\s-f|--filename)\b",  # nvidia-smi -f/--filename FILE truncates FILE
 ]
 COMPOUND = re.compile(r"[;&|`<>\n\r]|\$\(")
 # Structural checks that a custom denylist can't switch off.
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # newline/CR run a second command under `bash -c`
 PARENT_DIR = re.compile(r"(^|[\s/=])\.\.(/|\s|$)")  # scripts/../../x escapes a path glob
+# Quoting, escapes, brace/parameter expansion and globs change what bash runs relative to the
+# string we match: scripts/'..'/x, scripts/.\./x, scripts/{.,.}./x and scripts/.?/x all reach "..".
+SHELL_META = re.compile(r"[\"'\\{}$*?\[\]]")
 
 
 def now() -> str:
@@ -63,17 +68,29 @@ def now() -> str:
 # --- allowlist ---------------------------------------------------------------
 
 
+def _has_parent_part(cmd: str) -> bool:
+    """Second line of defence: any shell word whose path parts include '..'."""
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return True
+    return any(".." in re.split(r"[/=]", w) for w in words)
+
+
 def approve(command: str, allow: list[str], deny: list[str] | None = None) -> tuple[bool, str]:
     """Pure: is `command` safe to run without asking? Globs in `allow` match the whole command.
 
     Compound commands (;, &&, |, redirects, $(...), newlines) are never auto-approved: a safe
-    prefix could hide anything after it. Matching runs on the exact string that `submit`
+    prefix could hide anything after it. Nor is anything with quotes, backslashes, braces, $ or
+    glob characters, since bash would run something other than the string that was matched. Matching runs on the exact string that `submit`
     executes, never a normalised copy.
     """
     cmd = command
     if CONTROL.search(cmd):
         return False, "control character (newline, CR, tab) needs approval"
-    if PARENT_DIR.search(cmd):
+    if SHELL_META.search(cmd):
+        return False, "quoting, escape or expansion character (' \" \\ { } $ * ? [ ]) needs approval"
+    if PARENT_DIR.search(cmd) or _has_parent_part(cmd):
         return False, "parent-directory path (..) needs approval"
     for pat in (deny if deny is not None else DEFAULT_DENY):
         if re.search(pat, cmd):

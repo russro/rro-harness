@@ -28,6 +28,13 @@ ALLOW = ["uv run python scripts/*", "nvidia-smi*", "ls *"]
     ("uv run python scripts/../../evil.py", False),   # .. escapes the scripts/ glob
     ("uv run python scripts/a..b.py", True),          # dots inside a name are fine
     ("ls ..", False),
+    # re-audit R2a: quoting/escapes/braces/globs that bash turns back into ".."
+    ("uv run python scripts/'..'/'..'/evil.py", False),
+    ('uv run python scripts/".."/x', False),
+    ("uv run python scripts/.\\./x", False),
+    ("uv run python scripts/{.,.}./x", False),
+    ("uv run python scripts/.?/x", False),
+    ("ls $HOME", False),
 ])
 def test_approve(cmd, ok):
     assert rw.approve(cmd, ALLOW)[0] is ok
@@ -39,6 +46,32 @@ def test_custom_denylist_replaces_default():
     # structural checks survive an empty denylist
     assert rw.approve("ls x\nbash evil.sh", ["ls *"], deny=[])[0] is False
     assert rw.approve("ls ../..", ["ls *"], deny=[])[0] is False
+
+
+def test_parent_part_check_without_meta_filter():
+    assert rw._has_parent_part("ls a/../b") and rw._has_parent_part("x --dir=..")
+    assert not rw._has_parent_part("ls a..b/c")
+
+
+@pytest.mark.parametrize("cmd", [
+    "uv run pytest tests/test_x.py --basetemp=/home/u/precious",
+    "uv run pytest tests/test_x.py --basetemp /home/u/precious",
+    "nvidia-smi --query-gpu=name -f /home/u/.bashrc",
+    "nvidia-smi --query-gpu=name --filename=/home/u/.bashrc",
+])
+def test_destructive_flags_denied(cmd):
+    """re-audit R2b: allowed tools with flags that delete or truncate arbitrary paths."""
+    assert rw.approve(cmd, ["uv run pytest tests/*", "nvidia-smi --query-gpu=*"])[0] is False
+
+
+def test_example_allowlist_is_tight():
+    from core import config
+    allow = config.load(config.REPO_ROOT / "config.example.yaml")["remote_worker"]["allowlist"]
+    assert rw.approve("uv run pytest -q", allow)[0] is True
+    assert rw.approve("nvidia-smi", allow)[0] is True
+    assert rw.approve("nvidia-smi --query-gpu=name,memory.used --format=csv", allow)[0] is True
+    assert rw.approve("uv run pytest /abs/path/evil.py", allow)[0] is False
+    assert rw.approve("nvidia-smi -q", allow)[0] is False
 
 
 def test_git_log_output_denied():
@@ -156,7 +189,7 @@ def test_ssh_scripts_end_to_end_locally(tmp_path):
     work.mkdir()
     sent = []
     w = rw.Worker(rw.Ledger(tmp_path / "l.jsonl"), t, ["*"], deny=[], notify=sent.append)
-    ok = w.submit("python3 -c 'print(123)'", str(work))
+    ok = w.submit("python3 -c 'print(123)'", str(work), approved_by="test")  # quotes need approval
     bad = w.submit("python3 -c 'import sys; sys.exit(3)'", str(work), approved_by="test")  # ';' needs approval
     deadline = time.time() + 10
     while time.time() < deadline and w.refresh_open():
