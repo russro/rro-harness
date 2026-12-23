@@ -42,13 +42,13 @@ uv run python harnesses/memory_learnings/build_index.py --check       # CI / pre
 ```
 
 The manager loop should inline `learnings/INDEX.md` into each prompt (or the workspace
-CLAUDE.md should say "read learnings/INDEX.md first"). Text between `<!-- pinned:start -->`
+AGENTS.md should say "read learnings/INDEX.md first"). Text between `<!-- pinned:start -->`
 and `<!-- pinned:end -->` in INDEX.md survives rebuilds; use it for hand-written cross
 references (e.g. "frozen numbers for my-project: docs/GROUND_TRUTH.md").
 
 ## Prompt snippets
 
-In the workspace CLAUDE.md / AGENTS.md:
+In the workspace AGENTS.md:
 
 ```markdown
 ## Memory

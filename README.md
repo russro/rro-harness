@@ -92,7 +92,8 @@ agent CLI that is logged in (`claude --version` works). Read the security model 
    uv run python -m core.config ensure-token # adds BRIDGE_TOKEN to .env
    cp config.example.yaml config.yaml        # set workspace: the directory the manager works in
    mkdir -p ~/my-workspace                   # or whatever you set as workspace
-   cp core/prompts/manager_prompt.md ~/my-workspace/CLAUDE.md   # optional: standing rules the CLI loads itself
+   cp core/prompts/manager_prompt.md ~/my-workspace/AGENTS.md   # optional: standing rules the CLI loads itself
+   ln -s AGENTS.md ~/my-workspace/CLAUDE.md  # only if your CLI looks for another name, here Claude Code's
    ```
 3. **Give the agent CLI the Telegram tools.**
    ```bash

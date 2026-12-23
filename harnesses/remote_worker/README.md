@@ -65,7 +65,7 @@ Exit codes: 0 ok, 2 unknown job, 3 transport error (ssh/http unreachable, auth),
 
 ## Prompt snippets
 
-Manager CLAUDE.md:
+Manager AGENTS.md:
 
 ```markdown
 ## Remote worker

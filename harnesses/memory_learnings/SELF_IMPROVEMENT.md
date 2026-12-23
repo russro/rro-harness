@@ -1,6 +1,6 @@
 # Self-improvement protocol
 
-Agents read this once; CLAUDE.md / AGENTS.md links to it. It decides when an agent writes
+Agents read this once; AGENTS.md links to it. It decides when an agent writes
 down what it learned, and where.
 
 ## Where things go

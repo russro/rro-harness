@@ -83,7 +83,7 @@ output_artifacts`; claim `evidence`; citation `external_source`.
 
 ## Prompt snippets
 
-Workspace CLAUDE.md / briefing for any agent that writes results:
+Workspace AGENTS.md / briefing for any agent that writes results:
 
 ```markdown
 ## Source map

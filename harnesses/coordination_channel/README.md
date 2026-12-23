@@ -33,7 +33,7 @@ Rules, each in code (`channel.py`) and in the prompt:
 - `.env`: `TELEGRAM_CHANNEL_CHAT_ID` (negative ID). Add the bot to the channel as admin.
 - Config: `bot.username`, section `coordination`: `sign_as`, `peers[].handle`, `max_bot_turns`, `per_peer_max_replies`, `window_s`, `quick_ack_in_channel`.
 - Manager loop: keep one `LoopGuard` per process and call `actionable(rows, settings, guard)` on new bridge rows (oldest first). Send the quick ack only when `_quick_ack` is true; reply to `_reply_chat_id`.
-- Each bot has its own token, bridge port, tmux namespace and workspace (`CLAUDE.md` with its persona). Start scripts are idempotent: `tmux has-session -t X || tmux new-session -d -s X ...`.
+- Each bot has its own token, bridge port, tmux namespace and workspace (`AGENTS.md` with its persona). Start scripts are idempotent: `tmux has-session -t X || tmux new-session -d -s X ...`.
 
 ```bash
 CUR=$(uv run python -m harnesses.coordination_channel.comms_wait cursor)

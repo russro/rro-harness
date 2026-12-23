@@ -2,7 +2,7 @@
 # Secrets (bot tokens, chat IDs) live in .env, never here.
 # Relative paths resolve against the repo root. "~" is expanded.
 
-# Directory the manager agent runs in (its CLAUDE.md / AGENTS.md lives here).
+# Directory the manager agent runs in (its AGENTS.md lives here).
 workspace: ~/my-workspace
 # Heartbeats, pidfiles, handoff notes, sentinels. Keep it out of /tmp if you
 # want handoffs to survive a reboot.

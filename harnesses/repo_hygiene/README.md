@@ -31,7 +31,7 @@ dirty-check: 3/4 repos clean
 Config section `repo_hygiene`: `stale_hours`, `owners` (`repo: [[glob, owner], ...]`), and optional overrides for `bad_patterns`, `warn_patterns`, `ignore_lines`. Repos default to every git repo under `deploy.projects_root`. Used by `harnesses/standup_push` (standup section and push gate).
 
 ## Prompt snippets
-Line in the manager `CLAUDE.md` push protocol and standup:
+Line in the manager `AGENTS.md` push protocol and standup:
 ```text
 Run the repo hygiene check. Fix every FAIL (git rm -r --cached <path>, then commit)
 and report it. Copy its DIRTY lines into the report as-is. Do not commit files that

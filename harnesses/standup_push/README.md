@@ -37,7 +37,7 @@ bash harnesses/standup_push/push.sh --dry-run
 ```
 
 ## Prompt snippets
-Manager `CLAUDE.md`, push protocol:
+Manager `AGENTS.md`, push protocol:
 ```text
 ## Push protocol
 When the user says "push", "push repos" or "push protocol", run the full sequence:

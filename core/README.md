@@ -68,7 +68,7 @@ loop inlines the original text as `_reply_to`, and the prompt tells the agent to
 `get_message_context(message_id, window=5)` when that isn't enough. Without this, agents guessed
 what "do this one" referred to.
 
-Prompt snippet (in `prompts/manager_prompt.md`, and worth copying into your `CLAUDE.md`):
+Prompt snippet (in `prompts/manager_prompt.md`, and worth copying into your `AGENTS.md`):
 ```
 If a message has reply_to_message_id, the user is pointing at an earlier message.
 _reply_to holds its text when the loop could find it; otherwise call

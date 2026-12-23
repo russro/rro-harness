@@ -34,7 +34,7 @@ tests/test_<name>.py      pytest, synthetic fixtures only, no network
 Config keys it reads (`config.example.yaml` section), env vars, cron/tmux lines.
 
 ## Prompt snippets
-The exact text we put in briefings / CLAUDE.md / nudges, in fenced blocks.
+The exact text we put in briefings / AGENTS.md / nudges, in fenced blocks.
 
 ## Failure modes
 - **Symptom.** Cause. Fix (what the code or prompt now does).
