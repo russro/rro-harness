@@ -73,22 +73,24 @@ def test_script_syntax():
 
 # --- tmux integration (isolated tmux server, fake backend, fake bridge) ----
 
-class _Sink(BaseHTTPRequestHandler):
-    messages: list[str] = []
-
-    def do_POST(self):  # noqa: N802
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        _Sink.messages.append(json.loads(body)["message"])
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"{}")
-
-    def log_message(self, *a):
-        pass
-
-
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux not installed")
 def test_deploy_end_to_end(tmp_path):
+    messages: list[str] = []
+    received = threading.Condition()
+
+    class _Sink(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            with received:
+                messages.append(json.loads(body)["message"])
+                received.notify()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
     server = HTTPServer(("127.0.0.1", 0), _Sink)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
@@ -122,13 +124,13 @@ def test_deploy_end_to_end(tmp_path):
         assert "Write hello.txt" in (sdir / "TASK_BRIEFING.md").read_text()
         assert f"export RROH_AGENT_NAME={name}" in (sdir / "run.sh").read_text()
 
-        for _ in range(120):
-            if (sdir / "exit_code").exists():
-                break
-            time.sleep(0.5)
+        # The EXIT trap writes exit_code before waiting for pipe-pane to flush and
+        # posting the notification. Wait for the POST itself, not the file.
+        with received:
+            assert received.wait_for(
+                lambda: any("❌" in m and "exited 3" in m for m in messages), timeout=60
+            ), messages
         assert (sdir / "exit_code").read_text().strip() == "3"
-        time.sleep(1)
-        assert any("❌" in m and "exited 3" in m for m in _Sink.messages), _Sink.messages
 
         assert run("deploy", "proj", "dev", "again").stdout.strip() == "agt-proj-dev-2"
         st = run("status", name)
