@@ -20,7 +20,7 @@ from typing import Awaitable, Callable
 from loguru import logger
 
 from agents.base import Agent, Answer
-from agents.process import end_group, same_process, started
+from agents.process import Tree, same_process, started
 from chat.base import TOO_OLD, Button, ChatApp, ChatError, Click, Deleted, Edited, Event, Message, Place, Ref, Unreachable
 from chat.outgoing import refuse
 from engine import prompts
@@ -101,7 +101,7 @@ class Engine:
         for r in self.store.cut_off():
             if r["pid"] and await asyncio.to_thread(same_process, r["pid"], r["began"] or ""):
                 logger.info(f"[engine] ending the agent that was left from run {r['id']}")
-                await end_group(r["pid"])
+                await asyncio.to_thread(Tree.left_over(r["pid"]).end)
             if r["state"] == "handover":
                 self.store.end_run(r["id"], "cut")  # the session is still there, and will be ended another time
                 continue

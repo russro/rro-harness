@@ -4,7 +4,8 @@ Nothing has to change: `examples/minimal_bot.py`, `core/` and your own `ChatApp`
 
 | Where | Before | Now |
 |---|---|---|
-| `CommandAgent.stop()` | SIGTERM to the group, returned at once | Waits until the group has ended, SIGKILL after 3 s. Takes up to 8 s |
+| `CommandAgent.stop()`, and `/stop` and time limits in `core/` | SIGTERM to the group | Ends everything the run has started, also background jobs of shells that are gone. SIGKILL after 3 s, takes up to 8 s. What was cut loose (tmux, `setsid -f`) lives on |
+| The agent's environment | As given | Also has `RRO_RUN`, the mark by which its processes are found |
 | `CommandAgent` cancelled from outside | The process lived on | It is ended |
 | `SlackChat.max_len` | 3000 | 11500 |
 | `SlackChat` text | `mrkdwn` | The `markdown` block; the old one if Slack refuses it. If you turned Markdown into `mrkdwn` yourself, stop doing so |
@@ -22,7 +23,7 @@ Each works without the engine:
 
 | You want | Take | Needs |
 |---|---|---|
-| Ending an agent with everything it started | `agents/process.py` | nothing |
+| Ending an agent with everything it started | `Tree` in `agents/process.py` | nothing |
 | Exact sessions, steering, limits by event | `agents/base.py`, `agents/stream.py` | `agents/process.py` |
 | Fetching what was missed | `SlackChat.catch_up` and `_catch_up` | five small functions: `Bookmarks` in `chat/base.py` |
 | Markdown with a way back | `SlackChat._show`, `_blocks`, and `split_text` | nothing |
@@ -37,3 +38,7 @@ message that was passed to a running agent marked as done only after the agent c
 Its queue was in memory, so there is nothing to carry over. Fill in the section `engine` of `config.yaml` and run `python -m engine --check`. The agent
 is stricter than before: `minimal_bot.py` ran it without any permission checks.
 The database has a format number. A later version that changes it will say how to move; this one starts at 1.
+
+## If you took `end_group` from `9f3aff6`
+It ends one process group, and that is not everything: Claude Code gives each shell command a session of its own, so background jobs of commands
+that were over lived on after a Stop. Use `Tree` from the same file instead; its top shows how. `end_group` is still there, for a single group.

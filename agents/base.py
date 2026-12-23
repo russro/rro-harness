@@ -16,7 +16,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Callable
 
-from agents.process import end_group
+from agents.process import Tree
 
 
 @dataclass(frozen=True)
@@ -103,10 +103,12 @@ class CommandAgent(Agent):
 
     async def _run(self, command: list[str]) -> Answer:
         self._stopped = False
+        self._tree = tree = Tree()
         self._process = await asyncio.create_subprocess_exec(
-            *command, cwd=self.workspace, env=self.env, stdin=asyncio.subprocess.DEVNULL,
+            *command, cwd=self.workspace, env=tree.env(self.env), stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            start_new_session=True)  # a group of its own, so that stop() reaches what the agent has started
+            start_new_session=True)
+        tree.began(self._process.pid)
         try:
             self._began(self._process.pid)
             out, _ = await asyncio.wait_for(self._process.communicate(), self.timeout)
@@ -114,7 +116,8 @@ class CommandAgent(Agent):
             return Answer("", "timeout")
         finally:
             if self._process.returncode is None or self._stopped:  # also when the bot itself is ended in the middle
-                await end_group(self._process.pid)
+                await asyncio.to_thread(tree.end)
+            tree.close()
             self.group = None
         text = out.decode(errors="replace").strip()
         return Answer(text, self._problem(self._process.returncode, text))
@@ -132,4 +135,4 @@ class CommandAgent(Agent):
     async def stop(self):
         if self._process and self._process.returncode is None:
             self._stopped = True
-            await end_group(self._process.pid)
+            await asyncio.to_thread(self._tree.end)

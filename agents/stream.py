@@ -16,7 +16,7 @@ import time
 from abc import abstractmethod
 
 from agents.base import Agent, Answer, Capabilities
-from agents.process import end_group
+from agents.process import Tree
 
 
 class StreamAgent(Agent):
@@ -34,7 +34,7 @@ class StreamAgent(Agent):
         self.workspace, self.model, self.args, self.env, self.timeout = str(workspace), model, list(args), env, timeout
         self.permissions = list(self.PERMISSIONS if permissions is None else permissions)
         self.program = list(command or [self.COMMAND])
-        self._p = None
+        self._p = self._tree = None
         self._reset("")
 
     # --- what differs between commands ---
@@ -64,12 +64,14 @@ class StreamAgent(Agent):
 
     async def work(self, prompt, session=None, model=None):
         self._reset(session)
+        self._tree = tree = Tree()
         self._p = p = await asyncio.create_subprocess_exec(
-            *self.program, *self.argv(session, model or self.model), cwd=self.workspace, env=self.env, stdin=asyncio.subprocess.PIPE,
+            *self.program, *self.argv(session, model or self.model), cwd=self.workspace, env=tree.env(self.env), stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True)
         errors = bytearray()
         readers = [asyncio.ensure_future(self._lines(p.stdout)), asyncio.ensure_future(self._tail(p.stderr, errors))]
         clean = False
+        tree.began(p.pid)
         try:
             self._began(p.pid)
             self.open = True
@@ -83,8 +85,10 @@ class StreamAgent(Agent):
             self.why = "timeout"
         finally:
             self.open, self.group = False, None
-            if not clean:  # stopped, too slow, or the bot itself is being ended
-                await end_group(p.pid)
+            if clean:
+                tree.close()
+            else:  # stopped, too slow, or the bot itself is being ended
+                await asyncio.to_thread(tree.end)
             for r in readers:
                 r.cancel()
             await asyncio.gather(*readers, return_exceptions=True)
@@ -161,7 +165,7 @@ class StreamAgent(Agent):
         if self._p and self._p.returncode is None:
             self.why = "stopped"
             self.open = False
-            await end_group(self._p.pid)
+            await asyncio.to_thread(self._tree.end)
 
 
 class ClaudeAgent(StreamAgent):

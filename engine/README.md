@@ -43,7 +43,7 @@ To build on it from your own program: `Engine(chat, make_agent, Store(path), Set
 | What | What happens | Limits |
 |---|---|---|
 | The engine is killed | At the next start the agent that was left is ended (checked by PID *and* start time), its messages go back | counts as a try |
-| The engine is ended properly (SIGTERM) | The agent's whole process group ends, messages go back | costs no try |
+| The engine is ended properly (SIGTERM) | The agent and all it has started end, messages go back | costs no try |
 | A run fails | A new session tries again after 1, 2, 4 ... 30 minutes. A new message tries at once | 3 tries for each message, then it says so |
 | Usage limit, missing login | Everything with this provider waits, for the reset if the agent names it, else 15 to 60 minutes. Session and messages stay | costs no try, one line per channel |
 | A run takes too long | It is ended and the person is told. No second try: it would take as long again | `timeout_s` |
@@ -87,4 +87,4 @@ SELECT suggested, count(*), avg(tokens), sum(state='failed') FROM runs WHERE sug
 - **One outage was announced twice.** A run that had begun before the limit ended well and lifted the hold. Only runs that began after it count now.
 - **A new session knew nothing.** A limit had ended it before it began, and it was "continued" without its instructions. Such a session is not kept.
 - **The answer never came.** A server that the agent had started held the output open. Two seconds after the agent has ended nobody waits for more.
-- **Stop left something running.** A child ignored SIGTERM and outlived the agent. `end_group` waits for the group, not for the agent.
+- **Stop left something running.** A child ignored SIGTERM and outlived the agent. And background jobs of finished commands were in no group of the agent. `Tree` looks for all of them and waits until they are gone.

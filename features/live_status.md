@@ -7,11 +7,12 @@ button. It goes away when the answer comes.
 way to stop a wrong turn that doesn't depend on the agent listening.
 
 **How it works.** `MinimalBot.answer` sends the status, a clock edits it every few seconds, and `finally` removes it, also
-after an error. Stop is handled outside the agent: it ends the process group. The richer version shows the current step
+after an error. Stop is handled outside the agent: it ends everything the run has started. The richer version shows the current step
 and keeps all steps in a thread under the message.
 
 **What went wrong**
-- *Stop did nothing.* It ended the outer process while what that had started went on. Start the agent in a process group of its own and end the group.
+- *Stop did nothing.* It ended the outer process while what that had started went on. Ending its process group helps, but not enough:
+  Claude Code gives each shell command a session of its own, so background jobs of finished commands live on. `Tree` in `agents/process.py` finds them.
 - *Stop waited for the job.* The code that receives events was also doing the work. Receive and work in separate tasks.
 - *The status stayed for ever* after a crash. Look for old ones at the start and remove them.
 - *Threads showed as unread.* On Discord, whoever wrote the message is put into the thread under it. Take them out again.

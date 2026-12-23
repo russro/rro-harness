@@ -18,7 +18,6 @@ import json
 import os
 import re
 import shlex
-import signal
 import subprocess
 import sys
 import time
@@ -28,6 +27,7 @@ from pathlib import Path
 
 import httpx
 
+from agents.process import Tree
 from core import config
 from core.log import setup as log_setup
 
@@ -309,14 +309,17 @@ class ManagerLoop:
         if not config.get("semantic_retrieval.enabled", False, self.cfg):
             return ""
         cmd = ["uv", "run", "--extra", "semantic", "python", "-m", "optional.semantic_retrieval.semantic", "inject"]
+        tree = Tree()
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, cwd=config.REPO_ROOT, start_new_session=True)
+                                text=True, cwd=config.REPO_ROOT, start_new_session=True, env=tree.env())
+        tree.began(proc.pid)
         try:
             out, _ = proc.communicate(json.dumps(msgs), timeout=20)
+            tree.close()
             return out.strip()
         except Exception as e:
-            # `timeout` on `uv run` alone orphans the real python child; kill the group
-            self.kill(proc)
+            # `timeout` on `uv run` alone orphans the real python child; end all of it
+            self.kill(proc, tree)
             log.warning(f"semantic context skipped: {e}")
             return ""
 
@@ -334,9 +337,11 @@ class ManagerLoop:
         config.private_dir(self.stream_log.parent)
         log.info(f"invoke {self.tag} mode={mode} cycle={self.cycle.pos + 1}/{self.cycle.size}")
         with open(self.stream_log, "w") as out:
-            # own process group so /stop and timeouts reach the CLI's tool children too
+            # /stop and timeouts reach everything the CLI has started, see agents/process.py
+            tree = Tree()
             proc = subprocess.Popen(cmd, cwd=self.workspace, stdout=out, stderr=subprocess.STDOUT,
-                                    start_new_session=True, env={**os.environ, "TELEGRAM_BRIDGE_URL": self.bridge_url})
+                                    start_new_session=True, env=tree.env({**os.environ, "TELEGRAM_BRIDGE_URL": self.bridge_url}))
+            tree.began(proc.pid)
             self.paths.pid.write_text(str(proc.pid))
             try:
                 start = time.monotonic()
@@ -349,29 +354,27 @@ class ManagerLoop:
                     if now >= next_stop_check:
                         next_stop_check = now + self.STOP_CHECK_S
                         if ids := stop_requested(self.bridge.pending(50, after_id=after_id)):
-                            self.kill(proc)
+                            self.kill(proc, tree)
                             self.bridge.mark(ids)
                             self.bridge.notify(f"[{self.system_tag}] Stopped. Send a message to continue.")
                             return 130, ""
                     if self.timeout and now - start > self.timeout:
-                        self.kill(proc)
+                        self.kill(proc, tree)
                         self.bridge.notify(f"[{self.system_tag}] Agent timed out after {self.timeout:.0f}s.")
                         return 124, ""
             finally:
+                tree.close()
                 self.paths.pid.unlink(missing_ok=True)
         return proc.returncode, self.stream_log.read_text(errors="replace")
 
     @staticmethod
-    def kill(proc: subprocess.Popen) -> None:
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(proc.pid, sig)
-                proc.wait(timeout=5)
-                return
-            except ProcessLookupError:
-                return
-            except subprocess.TimeoutExpired:
-                continue
+    def kill(proc: subprocess.Popen, tree: Tree) -> None:
+        if not tree.end():
+            log.warning("something the agent started could not be ended")
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
     def handle_failure(self, code: int, output: str) -> None:
         kind = classify_error(output, self.backend)

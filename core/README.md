@@ -94,7 +94,7 @@ written by the agent.
 ## Failure modes
 - **`/stop` didn't stop anything.** The loop killed the PID it had, which was a pipe filter;
   the CLI kept running as an orphan and raced the next invocation. Fix: the CLI runs in its own
-  process group (`start_new_session=True`) and `/stop` / timeouts kill the group.
+  session (`start_new_session=True`) and `/stop` / timeouts end everything it has started (`agents/process.py`).
 - **Duplicate Telegram messages.** Agents retry tool calls after slow responses. The bridge
   returns the cached result for an identical text+chat within `bridge.dedup_window_s`.
 - **Messages lost on crash.** Messages are marked addressed after the agent run, so a crash
@@ -119,7 +119,7 @@ written by the agent.
   invoking the agent.
 - **CLI hangs with no output.** The production loop also watches stream growth and kills on
   idle + CLOSE_WAIT sockets / `epoll_wait` / hung `git-remote-https` children. Not ported here.
-  `manager.agent_timeout_s` (default 3600 s; 0 disables it) kills the CLI's process group;
+  `manager.agent_timeout_s` (default 3600 s; 0 disables it) ends the CLI and all it has started;
   the watchdog only notices if the loop itself stops moving.
 - **Long-running loop degrades.** `manager.max_invocations_before_restart` re-execs the loop;
   touching `state/manager_restart` does the same on demand (the agent is told to use the

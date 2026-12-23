@@ -5,7 +5,7 @@ Read this before you rely on something. "Stand-in" means that our tests play the
 | Part | State | Tested with |
 |---|---|---|
 | `engine/` queue, workers, sessions, retries, limits | working implementation, new, not in daily use | Tests on Linux; processes killed at five points of a job |
-| `agents/process.py` ending process groups | working implementation | Real processes on Linux |
+| `agents/process.py`, `Tree`: a stop ends everything a run has started | working implementation | Real processes on Linux and on GitHub's Macs; the real Claude Code on Linux only. Limits: top of the file |
 | `ClaudeAgent` | working implementation | Real Claude Code 2.1.354 on Linux: session, message during a run, refused command, handover, Stop. Limit and login: stand-in |
 | `CodexAgent` | implementation from documentation | Stand-in. The real codex-cli 0.180.0 accepts the command line, new and `resume`, up to its login check. **Never with a login**, so its events are untested |
 | `chat/slack_app.py` | implementation from documentation | Stand-in only. **Never on a real workspace** |
@@ -30,8 +30,8 @@ In a test channel, in this order. Each line names what we assumed.
 9. Four long jobs at once: does the status still count, or does the log speak of `ratelimited`?
 
 ## To try on a Mac
-1. `uv run pytest -q tests/test_engine.py tests/test_stream_agents.py tests/test_slack_catch_up.py`
-2. Stop during a job that has started a program of its own; then `ps` must not show it.
+1. `uv run pytest -q tests/test_engine.py tests/test_stream_agents.py tests/test_process_tree.py tests/test_slack_catch_up.py`
+2. Stop during a job that has started a program of its own; then `ps` must not show it. Also with a background job (`sleep 600 &`) from a command that is already over.
 3. `kill -9` on the engine during a job, start it again: the old agent ends, the job starts again.
 4. Close the lid for an hour with a job running, and with messages written meanwhile.
 5. Start it with launchd (below), log out and in, restart the Mac.
