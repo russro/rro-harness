@@ -104,6 +104,15 @@ def test_a_shell_that_was_gone_at_once(runs):
     assert a.alive("orphan", "child", "tool") == []
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="there the watching wakes up when the agent starts something")
+@pytest.mark.parametrize("n", range(5))
+def test_a_short_shell_and_a_program_of_apple(runs, n):
+    a = runs("a", "plain", 0.1)
+    assert a.tree.end(grace=0.5)
+    a.p.wait(timeout=5)
+    assert a.alive(*ENDED) == []
+
+
 def test_a_run_that_ends_by_itself_leaves_its_background_jobs(runs, way):
     a = runs("a", "ends")
     assert a.p.wait(timeout=10) == 0

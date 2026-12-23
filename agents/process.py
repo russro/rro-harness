@@ -12,8 +12,9 @@ neither in the agent's group nor below it. `Tree` finds those too:
 
 What lives on after end(), on purpose: a session that was cut loose from the agent (tmux, a daemon, `setsid -f`), with all that is in it.
 Linux: found by a mark in the environment, in /proc. A program that starts others with an empty environment hides them.
-macOS: there is no /proc, and `ps` doesn't show the environment of Apple's own programs, so a thread also looks every WATCH seconds
-which sessions the run has. Limit there: what a shell left behind that was gone between two looks can be missed.
+macOS: there is no /proc, and `ps` doesn't show the environment of Apple's own programs, so a thread also looks
+which sessions the run has: whenever the agent starts something, and every WATCH seconds. Limit there: what a shell left behind that was gone
+within a few hundredths of a second can be missed, if it is one of those programs.
 Not Windows.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -159,7 +161,22 @@ class Tree:
             found = found | more
 
     def _watch(self) -> None:
-        while not self._over.wait(self.WATCH):
+        after = [0.02, 0.05, 0.1]  # a new shell gets its own session a moment after its start, so look again
+        forks = self._forks()
+        waits = []
+        while not self._over.is_set():
+            if waits:
+                self._over.wait(waits.pop(0))
+            elif forks:
+                try:
+                    if forks.control(None, 1, self.WATCH):
+                        waits = list(after)
+                except OSError:
+                    forks = None
+            else:
+                self._over.wait(self.WATCH)
+            if self._over.is_set():
+                break
             try:
                 table, marks = self._look()
             except (OSError, subprocess.SubprocessError):
@@ -168,6 +185,17 @@ class Tree:
             seen = {table[p][1] for p in self._mine(table, marks)}
             if not self._over.is_set():
                 self.sessions = seen | {self.pid}
+
+    def _forks(self):
+        """On macOS: tells at once when the agent starts a process. None where that isn't possible."""
+        if not hasattr(select, "kqueue"):
+            return None
+        try:
+            q = select.kqueue()
+            q.control([select.kevent(self.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_CLEAR, select.KQ_NOTE_FORK)], 0)
+            return q
+        except OSError:
+            return None
 
     def _look(self) -> tuple[dict[int, tuple[int, int]], dict[int, str]]:
         """pid -> (parent, session) of what runs, without what has ended; and pid -> mark."""
