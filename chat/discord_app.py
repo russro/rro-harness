@@ -61,7 +61,8 @@ class DiscordChat(ChatApp):
         await self.handler(Message(
             ref=Ref(place, str(msg.id)), sender_id=str(msg.author.id), sender_name=msg.author.display_name,
             text=msg.content, reply_to=str(ref.message_id) if ref and ref.message_id else None,
-            files=[await self._save(msg, a) for a in msg.attachments]))
+            files=[await self._save(msg, a) for a in msg.attachments],
+            sent=discord.utils.snowflake_time(msg.id).timestamp()))
 
     async def _save(self, msg, attachment) -> Path:
         self.downloads.mkdir(parents=True, exist_ok=True, mode=0o700)

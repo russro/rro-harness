@@ -19,7 +19,8 @@ _configured: set[str] = set()
 
 _BOT_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
 _BEARER_RE = re.compile(r"(?i)(bearer\s+)[^\s'\"]+")
-_SECRET_VARS = ("TELEGRAM_TOKEN", "BRIDGE_TOKEN")
+_SLACK_TOKEN_RE = re.compile(r"\bx(?:ox[a-z]|app)-[A-Za-z0-9-]{8,}")
+_SECRET_VARS = ("TELEGRAM_TOKEN", "BRIDGE_TOKEN", "DISCORD_TOKEN", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
 REDACTED = "<redacted>"
 
 _STDERR_FMT = "[{extra[component]}] {message}"
@@ -30,6 +31,7 @@ def redact(text: str) -> str:
     """Strip bot tokens, bearer values and the literal secrets from `text`."""
     text = _BOT_TOKEN_RE.sub(f"bot{REDACTED}", text)
     text = _BEARER_RE.sub(rf"\g<1>{REDACTED}", text)
+    text = _SLACK_TOKEN_RE.sub(REDACTED, text)
     for var in _SECRET_VARS:
         if (val := os.environ.get(var)) and len(val) >= 8:
             text = text.replace(val, REDACTED)

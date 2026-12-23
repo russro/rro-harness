@@ -22,7 +22,25 @@ class WithSpare(ChatApp):
         super().__init__({**spare.people, **main.people})
         self.main, self.spare, self.instead, self.again = main, spare, instead, again
         self.name, self.max_len = f"{main.name}, or {spare.name}", main.max_len
+        self.edit_gap, self.catches_up = max(main.edit_gap, spare.edit_gap), main.catches_up or spare.catches_up
         self.closed = False
+
+    # what the owner of this object sets counts for both
+    @property
+    def changes(self):
+        return self.main.changes
+
+    @changes.setter
+    def changes(self, on):
+        self.main.changes = self.spare.changes = on
+
+    @property
+    def bookmarks(self):
+        return self.main.bookmarks
+
+    @bookmarks.setter
+    def bookmarks(self, marks):
+        self.main.bookmarks = self.spare.bookmarks = marks
 
     def _app(self, place: Place) -> ChatApp:
         there = {*self.spare.people, *(p.channel for p in self.instead.values())}

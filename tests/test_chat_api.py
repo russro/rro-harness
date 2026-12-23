@@ -111,10 +111,10 @@ def test_slack_hears_only_who_is_listed(slack):
 
     async def go():
         for e in (ev, {**ev, "user": "U8"}, {**ev, "channel": "C2"}, {**ev, "bot_id": "B"}, {**ev, "subtype": "message_changed"},
-                  {**ev, "ts": "1.2", "thread_ts": "1.1"}, {**ev, "thread_ts": "1.1"}):
+                  {**ev, "ts": "1.2", "thread_ts": "1.1"}, {**ev, "ts": "1.3", "thread_ts": "1.3"}, ev):  # the last one again
             await slack.on_message(e)
     run(go())
-    assert [m.ref for m in slack.got] == [Ref(Place("C1"), "1.1"), Ref(Place("C1", "1.1"), "1.2"), Ref(Place("C1"), "1.1")]
+    assert [m.ref for m in slack.got] == [Ref(Place("C1"), "1.1"), Ref(Place("C1", "1.1"), "1.2"), Ref(Place("C1"), "1.3")]
     assert slack.got[0].sender_name == "Ada"
 
 
@@ -144,7 +144,7 @@ def test_slack_buttons_threads_and_errors(slack, tmp_path):
         sent = slack.client.calls[-1][1]
         assert sent["thread_ts"] == "1.1" and [b["value"] for b in sent["blocks"][1]["elements"]] == ["yes", "no"]
         await slack.edit(ref, "Done")
-        assert slack.client.calls[-1][1]["blocks"] == []  # the buttons are gone
+        assert slack.client.calls[-1][1]["blocks"] == [{"type": "markdown", "text": "Done"}]  # the buttons are gone
         await slack.react(ref, "✅")
         assert slack.client.calls[-1][1]["name"] == "white_check_mark"
         slack.client.error = "message_not_found"

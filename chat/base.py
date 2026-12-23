@@ -8,11 +8,12 @@ an ID of its own, because Slack knows a thread only together with its channel.
 """
 from __future__ import annotations
 
+import re
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Awaitable, Callable, Sequence, Union
+from typing import Awaitable, Callable, Protocol, Sequence, Union
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,8 @@ class Message:
     from_bot: bool = False
     reply_to: str | None = None
     files: list[Path] = field(default_factory=list)  # already downloaded
+    sent: float = field(default_factory=time.time, compare=False)  # when it was written, in Unix time
+    late: bool = field(default=False, compare=False)  # fetched afterwards, because it was missed when it was written
 
 
 @dataclass
@@ -53,7 +56,20 @@ class Click:
     value: str
 
 
-Event = Union[Message, Click]
+@dataclass
+class Edited:
+    """Somebody changed a message. Only for a handler that asked for it with chat.changes = True."""
+    ref: Ref
+    text: str
+
+
+@dataclass
+class Deleted:
+    """A message is gone. Only for a handler that asked for it with chat.changes = True."""
+    ref: Ref
+
+
+Event = Union[Message, Click, Edited, Deleted]
 ANSWER_WITHIN = 2 * 86400  # seconds. A later click could be an accident, on a question nobody thinks of any more
 TOO_OLD = "This question is old and has expired, so nothing happens. Ask me again if you still want it."
 Handler = Callable[[Event], Awaitable[None]]
@@ -67,8 +83,33 @@ class Unreachable(ChatError):
     """The app doesn't respond. Nothing is wrong with the message: try later, or elsewhere (spare.py)."""
 
 
+class Bookmarks(Protocol):
+    """What a chat app must know to fetch what it missed. engine/store.py is one."""
+    def last(self, channel: str) -> str | None: """ID up to which everything in the channel is known; None at the very first start."""
+    def mark(self, channel: str, id: str) -> None: """Everything up to here is known now."""
+    def knows(self, channel: str, id: str) -> bool: """Whether this message is stored already."""
+    def threads(self, channel: str) -> list[str]: """Threads that were used lately: a channel's history doesn't show what was written in them."""
+    def waiting(self, channel: str) -> list[Ref]: """Messages nobody has worked on yet. If one was deleted meanwhile, it needs no answer."""
+
+
+FENCE = re.compile(r"^ {0,3}(```+|~~~+)(.*)$", re.M)
+
+
 def split_text(text: str, limit: int) -> list[str]:
-    """Pieces under the app's length limit, cut at a line break or a space where possible."""
+    """Pieces under the app's length limit, cut at a line break or a space where possible. A code block that is cut goes on as one."""
+    if limit < 60 or len(text) <= limit or not FENCE.search(text):
+        return _cut(text, limit)
+    pieces, opened = [], ""
+    for piece in _cut(text, limit - 40):  # room for the marks
+        start, now = opened, opened
+        for m in FENCE.finditer(piece):
+            now = "" if now and not m[2].strip() and m[1].startswith(now.split()[0][:3]) else now or (m[1] + m[2].strip())[:30]
+        pieces.append((f"{start}\n" if start else "") + piece + ("\n" + re.match("`+|~+", now)[0][:8] if now else ""))
+        opened = now
+    return pieces
+
+
+def _cut(text: str, limit: int) -> list[str]:
     pieces = []
     while len(text) > limit:
         cut = text.rfind("\n", 0, limit)
@@ -86,6 +127,10 @@ def split_text(text: str, limit: int) -> list[str]:
 class ChatApp(ABC):
     name = "?"
     max_len = 2000
+    edit_gap = 0.0      # seconds between two edits that the app allows, all channels together. A status clock goes by it
+    changes = False     # True: the handler also gets Edited and Deleted, from an app that reports them
+    bookmarks: Bookmarks | None = None  # with it, an app that can do so fetches what it missed (`catches_up`)
+    catches_up = False
 
     def __init__(self, people: dict[str, set[str]]):
         """people: channel ID -> IDs of the users whose messages may reach the agent there."""

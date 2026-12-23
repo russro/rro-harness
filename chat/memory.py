@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from chat.base import ChatApp, ChatError, Click, Event, Message, Place, Ref
+from chat.base import ChatApp, ChatError, Click, Deleted, Edited, Event, Message, Place, Ref
 
 
 class MemoryChat(ChatApp):
@@ -62,6 +62,14 @@ class MemoryChat(ChatApp):
         if self.allows(place, user_id):
             await self._inbox.put(Message(ref, user_id, user_id, text))
         return ref
+
+    async def rewrite(self, ref: Ref, user_id: str, text: str) -> None:
+        if self.changes and self.allows(ref.place, user_id):
+            await self._inbox.put(Edited(ref, text))
+
+    async def take_back(self, ref: Ref) -> None:
+        if self.changes:
+            await self._inbox.put(Deleted(ref))
 
     async def click(self, ref: Ref, user_id: str, value: str) -> None:
         if self.allows(ref.place, user_id):
