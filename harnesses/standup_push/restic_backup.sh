@@ -63,7 +63,15 @@ if [ $guard_rc -eq 3 ]; then
     say "GUARD ALERT: possible mass deletion/truncation since last run: $guard_json. Earlier snapshots still hold the old data. Retention skipped tonight. Restore: restic restore <snapshot> --target <dir> --include <path>"
 fi
 
-# 2. backup
+# 2. consistent copies of the databases (databases.py); a failed copy is reported, the backup still runs
+if [ -z "$DRY" ]; then
+    copies=$(cd "$RROH_ROOT" && uv run --quiet python -m harnesses.standup_push.databases copy 2>>"$LOG") \
+        || say "WARNING: a database could not be copied: $copies"
+    rroh_log restic "databases: $copies"
+    [ -d "$RROH_STATE_DIR/db_copies" ] && ROOTS+=("$RROH_STATE_DIR/db_copies")
+fi
+
+# 3. backup
 EXCL=(); [ -n "$EXCLUDES" ] && [ -f "$EXCLUDES" ] && EXCL=(--exclude-file="$EXCLUDES")
 "$RESTIC" backup $DRY "${TAGS[@]}" "${EXCL[@]}" --exclude-caches --one-file-system "${ROOTS[@]}" >>"$LOG" 2>&1
 rc=$?
@@ -72,13 +80,13 @@ summary=$(grep -E 'Added to the repository|processed .* files|snapshot [0-9a-f]+
 if [ $rc -ne 0 ] && [ $rc -ne 3 ]; then say "FAILED (exit $rc). $summary See $LOG"; exit $rc; fi
 [ -n "$DRY" ] && { rroh_log restic "dry run ok: $summary"; exit 0; }
 
-# 3. retention: never on a guard-alert night
+# 4. retention: never on a guard-alert night
 if [ $guard_rc -ne 3 ]; then
     "$RESTIC" forget --tag "$TAG" --keep-daily "$KEEP_D" --keep-weekly "$KEEP_W" --keep-monthly "$KEEP_M" >>"$LOG" 2>&1
     [ "$(date +%u)" = 7 ] && "$RESTIC" prune --max-unused 5% >>"$LOG" 2>&1
 fi
 
-# 4. integrity
+# 5. integrity
 if [ "$(date +%d)" = 01 ]; then
     "$RESTIC" check --read-data-subset=2% >>"$LOG" 2>&1 || say "restic check (2% read) FAILED, see $LOG"
 elif [ "$(date +%u)" = 7 ]; then

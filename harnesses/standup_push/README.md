@@ -22,6 +22,7 @@ push (on request)  ─► manager: docs, index, chunked commits with real messag
 | `push.sh` | mechanical push protocol, one summary message at the end |
 | `restic_backup.sh` | nightly restic snapshot, guard, retention, integrity checks |
 | `backup_guard.py` | manifest diff: mass deletion / truncation / total shrink → exit 3 |
+| `databases.py` | consistent SQLite copies before the backup; `drill` restores them and checks each one |
 
 ## Setup
 Config sections `standup`, `push`, `backup_restic` (see `config.example.yaml`); repos default to every git repo under `deploy.projects_root`. Secrets in `.env`: `RESTIC_PASSWORD` plus backend keys (`B2_ACCOUNT_ID`, `B2_ACCOUNT_KEY`, or your backend's).

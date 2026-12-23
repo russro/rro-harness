@@ -5,6 +5,10 @@ adapters), plus the operational harnesses that keep a fleet of unattended agents
 fire-and-forget subagents in tmux, exit pings, cron-ticked supervisors, GPU leases, RAM caps,
 usage gating, and file-based memory.
 
+**Building something like it elsewhere (Slack, another model, your company)? Send your agent to
+[AGENTS.md](AGENTS.md).** The catalogue in [features/](features/README.md) explains each feature so that it can be rebuilt.
+The layer for other chat apps in [chat/](chat/base.py) is new; `core/` still talks to Telegram only.
+
 You message a bot. A manager agent answers, does small things itself, and launches subagents
 for real work. Subagents message you when they finish. Everything is plain files, SQLite, tmux
 and shell, so each piece can be read in one sitting and copied on its own.
@@ -139,6 +143,8 @@ section.
 | [harnesses/source_mapping](harnesses/source_mapping/README.md) | Numbers in a writeup nobody can trace to the script and data that produced them | optional |
 | [harnesses/remote_worker](harnesses/remote_worker/README.md) | Dispatching jobs to another machine and getting results + a ping back | optional |
 | [harnesses/repo_hygiene](harnesses/repo_hygiene/README.md) | Agent artifacts (briefings, session logs, nohup.out) committed to repos | core |
+| [harnesses/search](features/search.md) | The agent asks what was already said or written down | core |
+| [harnesses/transcriber](features/voice.md) | Voice messages an agent cannot hear | optional |
 | [optional/semantic_retrieval](optional/semantic_retrieval/README.md) | Relevant notes buried in files the agent never opens | optional, off |
 | [adapters/](adapters/README.md) | Running the loop and subagents on Codex, Gemini, Kimi | reference |
 

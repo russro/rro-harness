@@ -173,6 +173,7 @@ backup_restic:
   repository: b2:my-bucket:my-project
   paths: [~/projects, ~/scratch]
   excludes_file: ""              # restic --exclude-file, optional
+  databases: []                  # SQLite files to copy safely first, e.g. ["~/projects/*/data/*.db"]
   tag: rroh-backup
   keep_daily: 14
   keep_weekly: 8
