@@ -7,6 +7,7 @@ usage gating, and file-based memory.
 
 **Building something like it elsewhere (Slack, another model, your company)? Send your agent to
 [AGENTS.md](AGENTS.md).** The catalogue in [features/](features/README.md) explains each feature so that it can be rebuilt.
+**For Slack, or for several channels at once, start with [engine/](engine/README.md).** [docs/validation.md](docs/validation.md) says what was tested and what was not.
 The core runs on Telegram, or on Discord with `chat.app: discord` in `config.yaml`. The Discord and Slack parts are new: tested with
 stand-ins, not yet on a real server or workspace.
 
@@ -50,6 +51,8 @@ Run it on a single-user machine, or in a container/VM that holds only what the a
 On a shared lab server, at least use a separate Unix account. If you want prompts back,
 remove the skip-permissions flag from `backends.*` in `config.yaml`; the agent will then
 stall on any action that needs approval, because nobody is at the terminal.
+
+`engine/` starts stricter: the agent is refused what nobody has allowed, doesn't see the bot's tokens, and sends no files. See "Permissions" in its README.
 
 ## Architecture
 
@@ -129,6 +132,7 @@ section.
 
 | Module | Problem it solves | Status |
 |---|---|---|
+| [engine/](engine/README.md) | Many channels in one process; crashes, usage limits and missed messages without losing anything | new, tested, not in daily use |
 | [core/](core/README.md): bridge, MCP server, manager loop | One bot token, many agents; chat history and reply-to lookup; prompt size; session continuity across messages | core |
 | [core/](core/README.md#backup-bridge--loop): backup bridge + watchdog | Manager wedged or rate-limited with nobody noticing | core |
 | [harnesses/deploy_agent](harnesses/deploy_agent/README.md) | Launching subagents without blocking the manager; every briefing carrying the same operational rules | core |
@@ -173,7 +177,7 @@ Everything site-specific lives in two files, both gitignored:
   backend is two command templates (`first`, `continue`) with `{prompt}`, `{model}`,
   `{workspace}`. The prompt is substituted after shell-splitting, so it stays one argument.
 - **Different chat app:** write a `ChatApp` (`chat/base.py`). If its message IDs are numbers, `core/chat_api.py`
-  puts the bridge on it; if not (Slack), start from `examples/minimal_bot.py`.
+  puts the bridge on it; if not (Slack), use `engine/`.
 - **Your own rules:** `core/prompts/manager_prompt.md`, `manager.nudges`, and
   `harnesses/deploy_agent/briefing_template.md`.
 

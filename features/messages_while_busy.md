@@ -11,10 +11,11 @@ middle of the job. Everything else is answered in order.
 2. **Steering.** While a job runs, new messages are passed to the running agent, which sees them between two steps.
    This needs an agent CLI that accepts input during a run.
 
-`examples/minimal_bot.py` has a queue in memory only, so a restart loses it. `core/store.py` keeps it in SQLite.
+`engine/` has both levels. `examples/minimal_bot.py` has a queue in memory only, so a restart loses it.
 
 **What went wrong**
 - *Answered twice.* A message that was passed to the running job was still in the queue. Mark it as handled when that job ends well.
+- *Passed on is not read.* A message can arrive just as the job ends. Mark it as handled only if the agent confirmed it (`Answer.read`).
 - *An endless retry.* A message that makes the agent crash comes back forever. Count the tries, wait longer each time, then say so.
 - *Edits.* A person corrects a message before the answer. Use the new text; if it was deleted, don't answer.
 

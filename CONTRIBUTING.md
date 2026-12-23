@@ -6,6 +6,8 @@ How modules in this repo are laid out. Follow it when adding a harness.
 
 ```
 core/                     bridge, MCP server, manager loop, watchdog (the minimum to run)
+engine/                   queue on disk, workers, sessions for any ChatApp and Agent. No names of apps or agents in it
+agents/  chat/            one class per agent CLI and per chat app; what differs is said in `can` and class attributes
 core/config.py            config loader: config.yaml → falls back to config.example.yaml
 core/lib.sh               shell helpers: RROH_* vars, rroh_log, rroh_send/rroh_notify (bridge token), rroh_tmux_new
 core/notify.sh            one-line Telegram send for scripts and agents without MCP

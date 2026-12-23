@@ -20,6 +20,6 @@ session, and the health check reports a broken login in the middle of the night.
 - *Holding back everything* also holds back "remind me at five". What a person has scheduled is never late; only the system's own jobs wait.
 - *Old numbers.* If the usage can't be read, nothing is held up.
 
-**Build your own.** One small function `tight(five_hours, week)` that everything asks, one file with the time of the reset, one more result besides ok and failed.
+**Build your own.** `engine/` has the first level (`holds` in `store.py`). One small function `tight(five_hours, week)` that everything asks, one file with the time of the reset, one more result besides ok and failed.
 
 **On Slack.** The same. Slack has limits of its own (about one message per second and channel): wait as long as `Retry-After` says.

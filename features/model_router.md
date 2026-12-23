@@ -15,7 +15,7 @@ it was wrong, or the last run failed or took many steps. Every choice and its ou
 - *The handover was written by the wrong model.* What continues a session has to use that session's model.
 - *A changed model looked like changed settings* and ended the session. Compare with what the agent is set to, not with what the router took.
 
-**Build your own.** Start with a router that only takes notes, and replay old messages through it. Then you know what it would save before anybody
+**Build your own.** `engine/` asks the router and only writes down what it says, until you set `router: on`. Start with a router that only takes notes, and replay old messages through it. Then you know what it would save before anybody
 feels it. The log is also what you need to calibrate a small decision model (such as Beveridge or OpenJev), if the rules turn out too crude.
 
 **On Slack.** The same.
