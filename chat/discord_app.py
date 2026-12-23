@@ -7,11 +7,20 @@ Needs the extra: uv sync --extra discord
 """
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
+import aiohttp
 import discord
 
-from chat.base import ChatApp, ChatError, Click, Message, Place, Ref
+from chat.base import ChatApp, ChatError, Click, Message, Place, Ref, Unreachable
+
+GONE = (discord.DiscordServerError, aiohttp.ClientError, asyncio.TimeoutError, OSError)
+FAILED = (discord.HTTPException, *GONE)
+
+
+def failed(what: str, e: Exception) -> ChatError:
+    return (Unreachable if isinstance(e, GONE) else ChatError)(f"{what}: {e or type(e).__name__}")
 
 
 class DiscordChat(ChatApp):
@@ -77,8 +86,10 @@ class DiscordChat(ChatApp):
         cid = int(place.thread or place.channel)
         try:
             return self.client.get_channel(cid) or await self.client.fetch_channel(cid)
-        except discord.HTTPException as e:
-            raise ChatError(f"cannot open channel {cid}: {e}") from e
+        except FAILED as e:
+            raise failed(f"cannot open channel {cid}", e) from e
+        except AttributeError as e:  # discord.py before its first login
+            raise Unreachable("not connected to Discord yet") from e
 
     async def _message(self, ref: Ref):
         return (await self._channel(ref.place)).get_partial_message(int(ref.id))
@@ -102,44 +113,45 @@ class DiscordChat(ChatApp):
                 message_id=int(reply_to), channel_id=int(place.thread or place.channel), fail_if_not_exists=False)
         try:
             msg = await (await self._channel(place)).send(text, **extra)
-        except discord.HTTPException as e:
-            raise ChatError(f"Discord did not take the message: {e}") from e
+        except FAILED as e:
+            raise failed("Discord did not take the message", e) from e
         return Ref(place, str(msg.id))
 
     async def edit(self, ref, text, buttons=()):
         try:
             await (await self._message(ref)).edit(content=text[:self.max_len], view=self._view(buttons))
-        except discord.HTTPException as e:
-            raise ChatError(f"could not edit message {ref.id}: {e}") from e
+        except FAILED as e:
+            raise failed(f"could not edit message {ref.id}", e) from e
 
     async def delete(self, ref):
         try:
             await (await self._message(ref)).delete()
         except discord.NotFound:
             pass  # already gone
-        except discord.HTTPException as e:
-            raise ChatError(f"could not delete message {ref.id}: {e}") from e
+        except FAILED as e:
+            raise failed(f"could not delete message {ref.id}", e) from e
 
     async def send_file(self, place, path, caption=""):
         path = Path(path)
         if not path.is_file():
             raise ChatError(f"file not found: {path}")
+        file = discord.File(path)
         try:
-            msg = await (await self._channel(place)).send(caption[:self.max_len] or None, file=discord.File(path))
-        except discord.HTTPException as e:
-            raise ChatError(f"Discord did not take {path.name} ({path.stat().st_size / 1e6:.1f} MB): {e}") from e
+            msg = await (await self._channel(place)).send(caption[:self.max_len] or None, file=file)
+        except FAILED as e:
+            raise failed(f"Discord did not take {path.name} ({path.stat().st_size / 1e6:.1f} MB)", e) from e
         return Ref(place, str(msg.id))
 
     async def react(self, ref, emoji):
         try:
             await (await self._message(ref)).add_reaction(emoji)
-        except discord.HTTPException:
+        except (ChatError, *FAILED):
             pass  # decoration
 
     async def typing(self, place):
         try:
             await (await self._channel(place)).typing()
-        except discord.HTTPException:
+        except (ChatError, *FAILED):
             pass  # decoration
 
     async def open_thread(self, ref, title):
@@ -147,8 +159,8 @@ class DiscordChat(ChatApp):
             return ref.place  # no threads inside threads
         try:
             thread = await (await self._message(ref)).create_thread(name=title[:100] or "Working", auto_archive_duration=60)
-        except discord.HTTPException as e:
-            if e.code != 160004:
-                raise ChatError(f"could not open a thread: {e}") from e
+        except FAILED as e:
+            if getattr(e, "code", None) != 160004:
+                raise failed("could not open a thread", e) from e
             return Place(ref.place.channel, ref.id)  # there is one already; its ID is that of the message
         return Place(ref.place.channel, str(thread.id))

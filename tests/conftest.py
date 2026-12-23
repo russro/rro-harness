@@ -18,8 +18,9 @@ _cfg.update(log_dir=str(_RUN_DIR / "logs"), state_dir=str(_RUN_DIR / "state"))
 (_RUN_DIR / "config.yaml").write_text(yaml.safe_dump(_cfg, allow_unicode=True))
 os.environ["RROH_CONFIG"] = str(_RUN_DIR / "config.yaml")
 os.environ["RROH_ENV_FILE"] = str(_RUN_DIR / "no.env")
-for _var in ("TELEGRAM_BRIDGE_URL", "BRIDGE_TOKEN", "TELEGRAM_ALLOWED_USER_IDS"):
-    os.environ.pop(_var, None)
+# Agents run these tests too, and the settings of their own bot would change what is tested
+for _var in [v for v in os.environ if v.startswith(("TELEGRAM_", "DISCORD_", "SLACK_", "BRIDGE_"))]:
+    del os.environ[_var]
 
 
 class FakeTelegram:

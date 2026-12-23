@@ -10,6 +10,7 @@ The Slack notes come from Slack's documentation (read December 2026). `chat/slac
 |---|---|---|
 | [Channels and access](channels_and_access.md) | One channel per agent, and only listed people reach it | `chat/` |
 | [Live status and Stop](live_status.md) | One message shows that it works and for how long, with a Stop button | `examples/minimal_bot.py` |
+| [One place where it works](one_home.md) | Steps and Stop show in the agent's own channel, wherever it was asked | `examples/minimal_bot.py` |
 | [Messages while it works](messages_while_busy.md) | Nothing is lost; the agent can adjust in the middle of a job | queue only |
 | [Buttons and questions](questions.md) | A choice is one tap, and the tap comes back as a message | `chat/` |
 | [Cards with pages](cards.md) | A long report is one message; many questions are answered at once | page only |
@@ -25,6 +26,7 @@ The Slack notes come from Slack's documentation (read December 2026). `chat/slac
 |---|---|---|
 | [Agents talking to each other](agents_talking.md) | A shared channel where only who is mentioned wakes up | `harnesses/coordination_channel` |
 | [Jobs that report back](jobs_report.md) | A long job says when it is done, and can wake its agent | `harnesses/tgwrap`, without waking |
+| [Goals for recurring jobs](goals.md) | A job that recurs has goals and dates, and at the end somebody asks whether to stop it | `harnesses/goals` |
 | [Schedules](schedules.md) | An agent can plan its own jobs, inside its sandbox | page only |
 | [What an agent has built](feature_list.md) | A list in every new session, so nothing is built twice | page only |
 | [Asking before risky actions](approvals.md) | What it just does, what it asks, what needs a yes of its own | page only |
@@ -35,6 +37,7 @@ The Slack notes come from Slack's documentation (read December 2026). `chat/slac
 |---|---|---|
 | [Backup](backup.md) | Every night, with an alarm for mass deletion and a restore that is tried out | `harnesses/standup_push` |
 | [When the plan is used up](limits.md) | Agents wait for the reset and go on; background work makes room before that | `harnesses/usage_gate`, without the waiting |
+| [A second app as the spare](spare_app.md) | If the chat app is down, the agents can be reached in another one | `chat/spare.py` |
 | [Usage in small print](usage_small_print.md) | Everybody sees their part of a shared plan | page only |
 | [Which model answers](model_router.md) | Small things to a small model, with a log to learn from | `harnesses/model_router` |
 | [A sandbox for each agent](sandbox.md) | One person's agent can't reach another's files | page only |

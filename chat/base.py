@@ -60,6 +60,10 @@ class ChatError(Exception):
     """The app refused something. The text is written for the agent, so that it can react."""
 
 
+class Unreachable(ChatError):
+    """The app doesn't respond. Nothing is wrong with the message: try later, or elsewhere (spare.py)."""
+
+
 def split_text(text: str, limit: int) -> list[str]:
     """Pieces under the app's length limit, cut at a line break or a space where possible."""
     pieces = []

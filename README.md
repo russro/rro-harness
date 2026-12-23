@@ -135,6 +135,7 @@ section.
 | [harnesses/tgwrap](harnesses/tgwrap/README.md) | Long jobs finishing (or dying) silently | core |
 | [harnesses/tmux_send](harnesses/tmux_send/README.md) | Text sent into a live agent pane that never gets submitted | core |
 | [harnesses/supervisor](harnesses/supervisor/README.md) | Long autonomous projects that need a nudge every N minutes, not a human | optional |
+| [harnesses/goals](harnesses/goals/README.md) | Recurring jobs that outlive their purpose | optional, new |
 | [harnesses/agent_dag](harnesses/agent_dag/README.md) | Multi-step pipelines where stage B must wait for stage A's agent | optional |
 | [harnesses/coordination_channel](harnesses/coordination_channel/README.md) | Several manager bots on different machines coordinating without loops | optional |
 | [harnesses/usage_gate](harnesses/usage_gate/README.md) | Autonomous loops burning the plan's 5h/7d quota | core |

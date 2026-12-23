@@ -7,10 +7,11 @@ import discord
 import pytest
 
 from agents.base import Agent, Answer, CommandAgent
-from chat.base import Button, ChatError, Click, Message, Place, Ref, split_text
+from chat.base import Button, ChatError, Click, Message, Place, Ref, Unreachable, split_text
 from chat.discord_app import DiscordChat
 from chat.memory import MemoryChat
-from examples.minimal_bot import MinimalBot
+from chat.spare import WithSpare
+from examples.minimal_bot import STOP, MinimalBot
 
 HERE = Place("room")
 
@@ -218,3 +219,120 @@ def test_minimal_bot_answers_in_order_and_can_be_stopped():
         await chat.close()
         await task
     run(go())
+
+
+def test_work_from_elsewhere_shows_at_home_and_is_answered_where_it_was_asked():
+    async def go():
+        chat, agent, shared = MemoryChat({"room": {"ada"}, "shared": {"bob"}}), FakeAgent(), Place("shared")
+        bot = MinimalBot(chat, agent, every=0.02, home=HERE)
+        task = asyncio.create_task(bot.run())
+        await chat.write(shared, "bob", "slow one")
+        await until(lambda: bot.status)
+        assert bot.status.place == HERE and "bob, elsewhere: slow one" in [t for t, _ in chat.shown.values()][0]
+        await chat.click(bot.status, "ada", "stop")
+        await until(lambda: any(r.place == shared for r in chat.shown))
+        assert [t for r, (t, _) in chat.shown.items() if r.place == shared] == ["Stopped."]
+        await chat.close()
+        await task
+    run(go())
+
+
+# --- a spare app ---
+class Shaky(MemoryChat):
+    error = None
+
+    async def _send(self, place, text, buttons, reply_to):
+        if self.error:
+            raise self.error
+        return await super()._send(place, text, buttons, reply_to)
+
+
+def with_spare(**more):
+    main, spare = Shaky({"room": {"ada"}, "other": {"ada"}}), MemoryChat({"dm": {"ada"}})
+    return main, spare, WithSpare(main, spare, {"room": Place("dm")}, **more)
+
+
+def test_the_spare_app_takes_over_only_while_the_main_one_is_gone(tmp_path):
+    async def go():
+        main, spare, both = with_spare()
+        await both.send(HERE, "all well")
+        assert len(main.shown) == 1 and not spare.shown
+        main.error = Unreachable("no network")
+        ref = (await both.send(HERE, "still here", [STOP], reply_to="1"))[-1]
+        assert ref.place == Place("dm") and spare.shown[ref] == ("still here", (STOP,))
+        await both.edit(ref, "and changed")                               # whoever holds the Ref need not know
+        assert spare.shown[ref][0] == "and changed"
+        await both.delete(ref)
+        (tmp_path / "a.txt").write_text("x")
+        assert (await both.send_file(HERE, tmp_path / "a.txt")).place == Place("dm")
+        with pytest.raises(Unreachable):
+            await both.send(Place("other"), "has no place there")
+        main.error = ChatError("too long")
+        with pytest.raises(ChatError, match="too long"):                  # refused, not gone
+            await both.send(HERE, "x")
+        assert len(spare.shown) == 1
+    run(go())
+
+
+def test_a_bot_goes_on_working_on_the_spare_app():
+    async def go():
+        main, spare, both = with_spare(again=0.01)
+        tries, connect = [], main.run
+
+        async def flaky(handler):
+            tries.append(1)
+            if len(tries) < 3:
+                raise OSError("no network")
+            await connect(handler)
+        main.run, main.error = flaky, Unreachable("no network")
+        task = asyncio.create_task(MinimalBot(both, FakeAgent(), every=0.02, home=HERE).run())
+        await spare.write(Place("dm"), "ada", "are you there?")
+        await until(lambda: "done 1" in [t for t, _ in spare.shown.values()])
+        assert not main.shown
+        main.error = None                                                  # back again: work shows at home, the answer where it was asked
+        await spare.write(Place("dm"), "ada", "and now?")
+        await until(lambda: "done 2" in [t for t, _ in spare.shown.values()])
+        assert [t for t, _ in main.shown.values()] == ["💬 ada, elsewhere: and now?"]
+        await until(lambda: len(tries) == 3)                               # and it listens there again
+        await both.close()
+        await task
+    run(go())
+
+
+@pytest.mark.parametrize("error, kind", [
+    (discord.DiscordServerError(NS(status=503, reason="", headers={}), "down"), Unreachable), (OSError("no network"), Unreachable),
+    (asyncio.TimeoutError(), Unreachable), (discord.Forbidden(NS(status=403, reason="", headers={}), "no"), ChatError)])
+def test_discord_tells_gone_from_refused(app, error, kind):
+    chat, channel = app
+
+    async def fail(*a, **kw):
+        raise error
+    channel.send = fail
+    with pytest.raises(ChatError) as e:
+        run(chat.send(Place("1"), "hi"))
+    assert type(e.value) is kind
+
+
+def test_discord_before_the_first_login_is_unreachable(tmp_path):
+    async def go():
+        with pytest.raises(Unreachable):
+            await DiscordChat("no-token", {}, tmp_path).send(Place("1"), "hi")
+    run(go())
+
+
+@pytest.mark.parametrize("error, status, kind", [("service_unavailable", 200, Unreachable), ("whatever", 503, Unreachable),
+                                                 ("channel_not_found", 200, ChatError), (None, 0, Unreachable)])
+def test_slack_tells_gone_from_refused(tmp_path, error, status, kind):
+    slack = pytest.importorskip("chat.slack_app")
+
+    class Reply(dict):
+        status_code = status
+
+    async def fail(**kw):
+        raise slack.SlackApiError("x", Reply(error=error)) if error else OSError("no network")
+    chat = slack.SlackChat("b", "a", {}, tmp_path, client=NS(chat_postMessage=fail))
+    with pytest.raises(ChatError) as e:
+        run(chat.send(Place("C1"), "hi"))
+    assert type(e.value) is kind
+    with pytest.raises(Unreachable):
+        run(slack.SlackChat("b", "a", {}, tmp_path).send(Place("C1"), "hi"))

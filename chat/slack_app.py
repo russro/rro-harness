@@ -15,14 +15,16 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import aiohttp
 import httpx
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
 from slack_sdk.errors import SlackApiError
 
-from chat.base import ChatApp, ChatError, Click, Message, Place, Ref
+from chat.base import ChatApp, ChatError, Click, Message, Place, Ref, Unreachable
 
 EMOJI = {"👀": "eyes", "✅": "white_check_mark", "⚠️": "warning", "❌": "x"}  # Slack wants names
+GONE = {"service_unavailable", "internal_error", "fatal_error", "request_timeout"}  # Slack's trouble, not the message's
 
 
 class SlackChat(ChatApp):
@@ -98,10 +100,16 @@ class SlackChat(ChatApp):
 
     # --- outgoing ---
     async def _call(self, method: str, **args):
+        if self.client is None:
+            raise Unreachable("not connected to Slack yet")
         try:
             return await getattr(self.client, method)(**args)
         except SlackApiError as e:
-            raise ChatError(f"Slack refused {method}: {e.response['error']}") from e
+            why = e.response["error"]
+            gone = why in GONE or (getattr(e.response, "status_code", None) or 0) >= 500
+            raise (Unreachable if gone else ChatError)(f"Slack refused {method}: {why}") from e
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            raise Unreachable(f"Slack does not respond to {method}: {e or type(e).__name__}") from e
 
     @staticmethod
     def _blocks(text, buttons):

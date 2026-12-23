@@ -15,7 +15,8 @@ harnesses/<name>/         one pattern per directory, snake_case name
   <code>                  smallest version that works
 optional/<name>/          off by default
 adapters/                 notes for running the loop on other agent CLIs
-tests/test_<name>.py      pytest, synthetic fixtures only, no network
+tests/test_<name>.py      pytest, synthetic fixtures only, no network. Agents run them from inside their own bot:
+                          take its settings out of the environment (tests/conftest.py), or they change the result
 ```
 
 ## Harness README template

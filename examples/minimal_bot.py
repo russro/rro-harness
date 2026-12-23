@@ -1,7 +1,7 @@
 """The whole idea in one file: a message comes in, an agent works on it, the answer goes back.
 
-Shows three features from features/: live status with a Stop button, one job at a time with a queue,
-and a conversation that goes on. Works with any ChatApp and any Agent.
+Shows four features from features/: live status with a Stop button, one job at a time with a queue,
+a conversation that goes on, and one channel where all its work shows. Works with any ChatApp and any Agent.
 
     export DISCORD_TOKEN=...  CHANNEL_ID=...  USER_ID=...
     uv run --extra discord python -m examples.minimal_bot
@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 
 from agents.base import Agent
-from chat.base import Button, ChatApp, ChatError, Click, Event, Message
+from chat.base import Button, ChatApp, ChatError, Click, Event, Message, Place
 
 SOUND = {".ogg", ".mp3", ".m4a", ".wav"}
 STOP = Button("Stop", "stop")
@@ -25,11 +25,12 @@ PROBLEMS = {"limit": "The usage limit is reached. Please try again later.",
 
 
 class MinimalBot:
-    def __init__(self, chat: ChatApp, agent: Agent, every: float = 5, hear=None):
-        """hear: a function from a recording to its text, such as text_of in harnesses/transcriber."""
+    def __init__(self, chat: ChatApp, agent: Agent, every: float = 5, hear=None, home: Place | None = None):
+        """hear: a function from a recording to its text, such as text_of in harnesses/transcriber.
+        home: the agent's own channel. Work it was asked for elsewhere shows there too, with the Stop button."""
         self.chat, self.agent, self.every, self.hear = chat, agent, every, hear
         self.waiting: asyncio.Queue[Message] = asyncio.Queue()
-        self.resume = False
+        self.home, self.resume = home, False
         self.status = None  # the message that says "Working"
 
     async def run(self) -> None:
@@ -60,7 +61,11 @@ class MinimalBot:
 
     async def answer(self, message: Message) -> None:
         place = message.ref.place
-        self.status = (await self.chat.send(place, "Working · 0 s", [STOP]))[-1]
+        seen = place
+        if self.home and place.channel != self.home.channel:
+            seen = self.home
+            await self.chat.send(seen, f"💬 {message.sender_name}, elsewhere: {' '.join(message.text.split())[:150]}")
+        self.status = (await self.chat.send(seen, "Working · 0 s", [STOP]))[-1]
         clock = asyncio.create_task(self._clock(self.status))
         try:
             files = "".join([await self._file(p) for p in message.files])
@@ -69,7 +74,10 @@ class MinimalBot:
             clock.cancel()
             await asyncio.gather(clock, return_exceptions=True)
             status, self.status = self.status, None
-            await self.chat.delete(status)
+            try:
+                await self.chat.delete(status)
+            except ChatError as e:  # a status that stays is ugly; an answer that is lost is worse
+                print(f"[bot] {e}")
         if answer.problem:
             print(f"[bot] {answer.problem}: {answer.text[-500:]}")  # details for the log, not for the chat
         else:
