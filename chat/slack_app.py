@@ -21,7 +21,7 @@ from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
 from slack_sdk.errors import SlackApiError
 
-from chat.base import ChatApp, ChatError, Click, Message, Place, Ref, Unreachable
+from chat.base import TOO_OLD, ChatApp, ChatError, Click, Message, Place, Ref, Unreachable
 
 EMOJI = {"👀": "eyes", "✅": "white_check_mark", "⚠️": "warning", "❌": "x"}  # Slack wants names
 GONE = {"service_unavailable", "internal_error", "fatal_error", "request_timeout"}  # Slack's trouble, not the message's
@@ -95,6 +95,9 @@ class SlackChat(ChatApp):
         place = self.place_of(channel, msg)
         if not self.allows(place, user["id"]):
             await self.client.chat_postEphemeral(channel=channel, user=user["id"], text="These buttons are not for you.")
+            return
+        if self.expired(float(msg["ts"]), body["actions"][0]["value"]):
+            await self.client.chat_postEphemeral(channel=channel, user=user["id"], text=TOO_OLD)
             return
         await self.handler(Click(Ref(place, msg["ts"]), user["id"], user.get("username") or user["id"], body["actions"][0]["value"]))
 

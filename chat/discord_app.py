@@ -13,7 +13,7 @@ from pathlib import Path
 import aiohttp
 import discord
 
-from chat.base import ChatApp, ChatError, Click, Message, Place, Ref, Unreachable
+from chat.base import TOO_OLD, ChatApp, ChatError, Click, Message, Place, Ref, Unreachable
 
 GONE = (discord.DiscordServerError, aiohttp.ClientError, asyncio.TimeoutError, OSError)
 FAILED = (discord.HTTPException, *GONE)
@@ -76,6 +76,9 @@ class DiscordChat(ChatApp):
         place = self.place_of(inter.channel)
         if not self.allows(place, str(inter.user.id)):
             await inter.response.send_message("These buttons are not for you.", ephemeral=True)
+            return
+        if self.expired(discord.utils.snowflake_time(inter.message.id).timestamp(), inter.data["custom_id"]):
+            await inter.response.send_message(TOO_OLD, ephemeral=True)
             return
         await inter.response.defer()  # first: Discord shows an error after 3 seconds without an answer
         await self.handler(Click(Ref(place, str(inter.message.id)), str(inter.user.id), inter.user.display_name,

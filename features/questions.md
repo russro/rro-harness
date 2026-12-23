@@ -13,7 +13,7 @@ costs nothing meanwhile.
 - *An agent that waits* blocks its queue and holds a session open for nothing.
 - *Dead buttons after a restart*, when the program kept them in memory. Put all that is needed into the button's value and handle clicks in one place, as `on_interaction` in `chat/discord_app.py` does.
 - *"This interaction failed".* The app wants a sign within 3 seconds. Acknowledge first, then work.
-- *Buttons never expire by themselves.* Somebody scrolls up, taps by accident, and the agent acts on a question from months ago. Look at the age of the message (Discord's IDs and Slack's `ts` contain the time), and after some days answer "This question is old, ask me again" instead. The code here doesn't do it yet.
+- *Buttons never expire by themselves.* Somebody scrolls up, taps by accident, and the agent acts on a question from months ago. So after 2 days (`ANSWER_WITHIN` in `chat/base.py`) a click only gets a note that the question has expired, and the agent hears nothing. The age is in the message itself: Discord's IDs and Slack's `ts` contain the time. A Stop button always works. If you also take a 👍 as an answer, check its age too.
 - *Too many questions.* Tell the agent to ask only what it can't find out, with its recommendation first.
 - *A tap is not proof.* For risky actions check who clicked and in which channel, and repeat what exactly will happen.
 

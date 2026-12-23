@@ -8,6 +8,7 @@ an ID of its own, because Slack knows a thread only together with its channel.
 """
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +54,8 @@ class Click:
 
 
 Event = Union[Message, Click]
+ANSWER_WITHIN = 2 * 86400  # seconds. A later click could be an accident, on a question nobody thinks of any more
+TOO_OLD = "This question is old and has expired, so nothing happens. Ask me again if you still want it."
 Handler = Callable[[Event], Awaitable[None]]
 
 
@@ -91,6 +94,11 @@ class ChatApp(ABC):
     def allows(self, place: Place, user_id: str) -> bool:
         """An agent with a shell obeys whoever can write to it. So nobody listed means nobody, not everybody."""
         return user_id in self.people.get(place.channel, set())
+
+    @staticmethod
+    def expired(sent: float, value: str) -> bool:
+        """Whether a click comes too late. sent: when the message with the button was written, in Unix time. Stop always counts."""
+        return value != "stop" and time.time() - sent > ANSWER_WITHIN
 
     # --- every app needs these ---
     @abstractmethod

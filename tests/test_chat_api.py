@@ -1,10 +1,11 @@
 """The bridge on a ChatApp, and Slack with a stand-in for its client. No network."""
 import asyncio
+import time
 
 import pytest
 from slack_sdk.errors import SlackApiError
 
-from chat.base import Button, ChatError, Click, Message, Place, Ref
+from chat.base import TOO_OLD, Button, ChatError, Click, Message, Place, Ref
 from chat.memory import MemoryChat
 from chat.slack_app import SlackChat
 from core.bridge import Settings, connect, create_app
@@ -122,11 +123,17 @@ def test_slack_clicks_are_answered_first_and_checked(slack):
 
     async def ack():
         order.append("ack")
-    body = {"message": {"ts": "1.1"}, "channel": {"id": "C1"}, "user": {"id": "U7", "username": "ada"}, "actions": [{"value": "yes"}]}
+    now = f"{time.time():.6f}"
+    body = {"message": {"ts": now}, "channel": {"id": "C1"}, "user": {"id": "U7", "username": "ada"}, "actions": [{"value": "yes"}]}
     run(slack.on_click(ack, body))
     run(slack.on_click(ack, {**body, "user": {"id": "U8"}}))
     assert order == ["ack", "ack"] and [c.value for c in slack.got] == ["yes"]
     assert slack.client.calls[-1][0] == "chat_postEphemeral"
+    old = {**body, "message": {"ts": f"{time.time() - 49 * 3600:.6f}"}}
+    run(slack.on_click(ack, old))
+    assert len(slack.got) == 1 and slack.client.calls[-1][1]["text"] == TOO_OLD
+    run(slack.on_click(ack, {**old, "actions": [{"value": "stop"}]}))
+    assert slack.got[-1].value == "stop"
 
 
 def test_slack_buttons_threads_and_errors(slack, tmp_path):

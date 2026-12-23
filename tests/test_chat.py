@@ -1,13 +1,14 @@
 """The chat layer, the agent layer and the example that joins them. No network, no AI."""
 import asyncio
 import sys
+from datetime import timedelta
 from types import SimpleNamespace as NS
 
 import discord
 import pytest
 
 from agents.base import Agent, Answer, CommandAgent
-from chat.base import Button, ChatError, Click, Message, Place, Ref, Unreachable, split_text
+from chat.base import TOO_OLD, Button, ChatError, Click, Message, Place, Ref, Unreachable, split_text
 from chat.discord_app import DiscordChat
 from chat.memory import MemoryChat
 from chat.spare import WithSpare
@@ -117,6 +118,7 @@ def test_discord_buttons_send_click_and_disappear(app):
 
     async def go():
         ref = (await chat.send(Place("1"), "Deploy?", [Button("Yes", "yes")], reply_to="99"))[0]
+        ref = Ref(ref.place, str(discord.utils.time_snowflake(discord.utils.utcnow())))
         _, extra = channel.sent[0]
         assert [b.custom_id for b in extra["view"].children] == ["yes"] and extra["reference"].message_id == 99
         done = []
@@ -134,6 +136,27 @@ def test_discord_buttons_send_click_and_disappear(app):
         await chat.edit(ref, "Deployed")
         assert channel.partial.edits == [{"content": "Deployed", "view": None}]
     run(go())
+
+
+def test_discord_old_question_only_gets_a_note(app):
+    chat, _ = app
+    notes = []
+
+    async def defer():
+        pass
+
+    async def whisper(text, ephemeral):
+        notes.append((text, ephemeral))
+
+    async def click(value, hours):
+        sent = discord.utils.time_snowflake(discord.utils.utcnow() - timedelta(hours=hours))
+        await chat.on_interaction(NS(type=discord.InteractionType.component, channel=NS(id=1), data={"custom_id": value},
+                                     user=NS(id=7, display_name="Ada"), message=NS(id=sent), response=NS(defer=defer, send_message=whisper)))
+    run(click("yes", 49))
+    assert notes == [(TOO_OLD, True)] and chat.got == []
+    run(click("yes", 47))
+    run(click("stop", 49))
+    assert [c.value for c in chat.got] == ["yes", "stop"] and len(notes) == 1
 
 
 def test_discord_uses_the_thread_that_is_there(app):
