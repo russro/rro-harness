@@ -100,6 +100,24 @@ backends:
     rate_limit_patterns: ["rate.limit", "quota", "429", "too many requests"]
     auth_patterns: ["login"]
 
+# The engine (engine/README.md): python -m engine. Tokens stay in .env: SLACK_BOT_TOKEN and SLACK_APP_TOKEN, or DISCORD_TOKEN.
+engine:
+  chat: slack                    # or discord
+  db: state/engine.db
+  channels: {}                   # who may write where. Nobody listed: nobody. C0EXAMPLE: [U0EXAMPLE]
+  agent: claude                  # claude, codex, or a key of `backends` above
+  model: ""                      # "" = the agent's own default
+  workspace: ~/engine-workspace  # each channel gets a folder of its own in it
+  instructions: ""               # a file, such as AGENTS.md; read again before each run
+  permissions: null              # null = the strictest that works alone (agents/stream.py). A list replaces it: ["--permission-mode", "acceptEdits"]
+  args: []                       # more options for the command
+  env: []                        # names of variables the agent may see besides PATH, HOME and the like: [ANTHROPIC_API_KEY]
+  timeout_s: 3600                # for one run
+  send_files: false              # true: files from the channel's own folder may be sent into the chat
+  settings: {}                   # any field of Settings in engine/engine.py: {max_jobs: 3, tries: 2}
+  router: observe                # off, observe (writes down what it would choose) or on: harnesses/model_router
+  router_models: {small: sonnet, large: opus}   # only for `router`
+
 # --- harness modules -------------------------------------------------------
 
 deploy:
