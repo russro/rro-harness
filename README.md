@@ -1,13 +1,14 @@
 # rro-harness
 
-A Telegram front end for CLI coding agents (Claude Code by default; Codex, Gemini and Kimi via
+A chat front end (Telegram or Discord; Slack as a class to build on) for CLI coding agents (Claude Code by default; Codex, Gemini and Kimi via
 adapters), plus the operational harnesses that keep a fleet of unattended agents useful:
 fire-and-forget subagents in tmux, exit pings, cron-ticked supervisors, GPU leases, RAM caps,
 usage gating, and file-based memory.
 
 **Building something like it elsewhere (Slack, another model, your company)? Send your agent to
 [AGENTS.md](AGENTS.md).** The catalogue in [features/](features/README.md) explains each feature so that it can be rebuilt.
-The layer for other chat apps in [chat/](chat/base.py) is new; `core/` still talks to Telegram only.
+The core runs on Telegram, or on Discord with `chat.app: discord` in `config.yaml`. The Discord and Slack parts are new: tested with
+stand-ins, not yet on a real server or workspace.
 
 You message a bot. A manager agent answers, does small things itself, and launches subagents
 for real work. Subagents message you when they finish. Everything is plain files, SQLite, tmux
@@ -169,8 +170,8 @@ Everything site-specific lives in two files, both gitignored:
 - **Different CLI for the manager:** set `manager.backend` to a key under `backends:`. Each
   backend is two command templates (`first`, `continue`) with `{prompt}`, `{model}`,
   `{workspace}`. The prompt is substituted after shell-splitting, so it stays one argument.
-- **Different chat app:** replace `TelegramAPI` in `core/bridge.py`. The HTTP API, store,
-  MCP server and loop don't know about Telegram.
+- **Different chat app:** write a `ChatApp` (`chat/base.py`). If its message IDs are numbers, `core/chat_api.py`
+  puts the bridge on it; if not (Slack), start from `examples/minimal_bot.py`.
 - **Your own rules:** `core/prompts/manager_prompt.md`, `manager.nudges`, and
   `harnesses/deploy_agent/briefing_template.md`.
 
