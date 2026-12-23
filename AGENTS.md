@@ -21,11 +21,11 @@ allows an agent with a shell there. Don't choose these for them.
 ## Map
 | Where | What | State |
 |---|---|---|
-| `features/` | The catalogue | started |
-| `chat/` | `ChatApp` and its versions: `memory.py`, `discord_app.py` | new, tested without a real server |
+| `features/` | The catalogue | complete for what we run |
+| `chat/` | `ChatApp` and its versions: `memory.py`, `discord_app.py`, `slack_app.py` | new, tested with stand-ins, not on a real server or workspace |
 | `agents/` | `Agent`; `CommandAgent` runs any CLI from a template | new, tested with stand-ins |
 | `examples/` | A bot in one file | new, tested with stand-ins |
-| `core/` | Bridge, message store, loop, watchdog for Telegram | in use; doesn't use `chat/` yet |
+| `core/` | Bridge, message store, loop, watchdog. Telegram, or Discord through `chat_api.py` | Telegram in use; Discord new, tested with stand-ins |
 | `harnesses/` | Subagents, supervisors, usage gate, GPU leases, search, voice, backup and more, each on its own | most in use; `search/` and `transcriber/` are fresh ports of code in use |
 
 If you change this repository itself: `CONTRIBUTING.md`.

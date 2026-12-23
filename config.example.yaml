@@ -13,6 +13,9 @@ bot:
   display_name: Manager        # prefix the bridge puts on manager replies: [Manager | claude:opus]
   username: your_bot           # Telegram handle without "@"; group/channel messages must mention it
 
+chat:
+  app: telegram                # or discord: DISCORD_TOKEN, DISCORD_CHANNEL_ID and DISCORD_USER_IDS in .env, and uv sync --extra discord
+
 bridge:
   host: 127.0.0.1
   port: 8443

@@ -1,4 +1,4 @@
-"""Telegram bridge: one process owns the bot token, everything else talks HTTP.
+"""Chat bridge (Telegram, or Discord with `chat.app: discord`): one process owns the bot token, everything else talks HTTP.
 
     agent CLI → MCP server (stdio) → bridge (HTTP) → Telegram Bot API
     manager loop ──────────────────→ bridge (HTTP)
@@ -54,6 +54,7 @@ OPEN_PATHS = {"/api/health"}
 class Settings:
     token: str
     chat_id: str
+    app: str = "telegram"  # or discord
     extra_chat_ids: list[str] = field(default_factory=list)  # group / coordination channel
     port: int = 8443
     host: str = "127.0.0.1"
@@ -77,26 +78,32 @@ class Settings:
         config.load_dotenv()
         cfg = config.load()
         sfx = "_BACKUP" if backup else ""
-        token = os.environ.get(f"TELEGRAM_TOKEN{sfx}", "")
-        chat = os.environ.get(f"TELEGRAM_CHAT_ID{sfx}", "")
+        app = config.get("chat.app", "telegram", cfg)
+        if app not in ("telegram", "discord"):
+            raise SystemExit(f"chat.app: {app} is not telegram or discord. For Slack see examples/minimal_bot.py")
+        names = (f"TELEGRAM_TOKEN{sfx}", f"TELEGRAM_CHAT_ID{sfx}") if app == "telegram" else (f"DISCORD_TOKEN{sfx}", f"DISCORD_CHANNEL_ID{sfx}")
+        token, chat = (os.environ.get(n, "") for n in names)
         if not token or not chat:
-            raise SystemExit(f"TELEGRAM_TOKEN{sfx} and TELEGRAM_CHAT_ID{sfx} must be set (.env)")
+            raise SystemExit(f"{names[0]} and {names[1]} must be set (.env)")
         api_token = os.environ.get("BRIDGE_TOKEN", "")
         if not api_token:
             raise SystemExit("BRIDGE_TOKEN must be set (.env). Generate one with: "
                              "uv run python -m core.config ensure-token")
-        log.info(f"TELEGRAM_TOKEN{sfx} from {config.secret_source(f'TELEGRAM_TOKEN{sfx}')}, "
+        log.info(f"{names[0]} from {config.secret_source(names[0])}, "
                  f"BRIDGE_TOKEN from {config.secret_source('BRIDGE_TOKEN')}")
-        users = {int(u) for u in re.split(r"[,\s]+", os.environ.get("TELEGRAM_ALLOWED_USER_IDS", "")) if u}
+        users = {int(u) for u in re.split(r"[,\s]+", os.environ.get("TELEGRAM_ALLOWED_USER_IDS" if app == "telegram" else "DISCORD_USER_IDS", "")) if u}
+        if app == "discord" and not users:
+            raise SystemExit("DISCORD_USER_IDS must list who may write to the agent (.env): whoever can, can run commands here")
         host = config.get("bridge.host", "127.0.0.1", cfg)
         section = "backup" if backup else "bridge"
-        extra = [] if backup else [
+        extra = [] if backup or app != "telegram" else [
             os.environ.get("TELEGRAM_GROUP_CHAT_ID", ""),
             os.environ.get("TELEGRAM_CHANNEL_CHAT_ID", ""),
         ]
         return cls(
             token=token,
             chat_id=chat,
+            app=app,
             extra_chat_ids=[c for c in extra if c],
             port=int(config.get(f"{section}.port", 8444 if backup else 8443, cfg)),
             host=host,
@@ -253,6 +260,15 @@ def safe_filename(name: str) -> str:
     return base[:120] or "file"
 
 
+def connect(settings: Settings):
+    if settings.app == "telegram":
+        return TelegramAPI(settings.token, settings.relay_url)
+    from chat.discord_app import DiscordChat  # only here: needs the extra "discord"
+    from core.chat_api import ChatAppAPI
+    people = {c: {str(u) for u in settings.allowed_user_ids} for c in [settings.chat_id, *settings.extra_chat_ids]}
+    return ChatAppAPI(DiscordChat(settings.token, people, settings.download_dir / "incoming"))
+
+
 def split_message(text: str, size: int = CHUNK_SIZE) -> list[str]:
     """Telegram rejects text over 4096 chars. Split at newlines where possible,
     hard-split lines that are longer than `size` on their own."""
@@ -386,14 +402,14 @@ def create_app(settings: Settings, tg=None, store: MessageStore | None = None, p
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if state["tg"] is None:
-            state["tg"] = TelegramAPI(settings.token, settings.relay_url)
+            state["tg"] = connect(settings)
         task = None
         if poll:
             task = asyncio.create_task(poll_loop())
         yield
         if task:
             task.cancel()
-        if isinstance(state["tg"], TelegramAPI):
+        if hasattr(state["tg"], "close"):
             await state["tg"].close()
 
     app = FastAPI(title="telegram-bridge", lifespan=lifespan)
@@ -440,7 +456,7 @@ def create_app(settings: Settings, tg=None, store: MessageStore | None = None, p
                 log.info(f"dedup hit: {cached.get('message_id')}")
                 return cached
             ids: list[int] = []
-            for i, chunk in enumerate(split_message(text)):
+            for i, chunk in enumerate(split_message(text, min(CHUNK_SIZE, getattr(state["tg"], "max_len", CHUNK_SIZE)))):
                 result = await state["tg"].send_message(chat, chunk, req.reply_to_message_id if i == 0 else None)
                 if not result:
                     return {"success": False, "message_ids": ids,
