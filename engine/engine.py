@@ -241,6 +241,11 @@ class Lane:
         if self.running and self.agent.can.steer:
             self.e.beside(self._steer(*self.running))
 
+    def _started(self, run: int, pid: int) -> None:
+        self.store.set_run(run, pid=pid, began=started(pid))
+        if self.stopping:  # somebody pressed Stop while it was starting, when there was nothing to end yet
+            self.e.beside(self.agent.stop())
+
     def stop(self) -> bool:
         if not self.running:
             return False
@@ -312,7 +317,7 @@ class Lane:
         try:
             first = self.store.take(self.name, run, place)
             self.running = begun  # from here on a Stop counts, and new messages may be passed on once the agent has started
-            self.agent.on_start = lambda pid: self.store.set_run(run, pid=pid, began=started(pid))
+            self.agent.on_start = lambda pid: self._started(run, pid)
             self.agent.step = ""
             try:
                 self.status = (await self.e.chat.send(place, "Working · 0 s", [STOP]))[-1]

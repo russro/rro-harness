@@ -622,3 +622,30 @@ def test_a_run_from_before_the_limit_does_not_end_the_hold(tmp_path):
     assert s.hold("p")
     s.release("p", s.begin("room")[0])
     assert not s.hold("p")
+
+
+def test_stop_while_the_agent_is_only_starting(tmp_path):
+    class Slow(Fake):
+        async def work(self, prompt, session=None, model=None):
+            self.asked.append((prompt, session, model))
+            await self.go.wait()                      # the process is being made
+            self.go.clear()
+            self._began(os.getpid())
+            await self.go.wait()                      # and now it works
+            return Answer("", "stopped", "s1")
+
+        async def stop(self):
+            if self.group:
+                self.go.set()
+
+    async def go():
+        async with Bed(tmp_path) as b:
+            slow = Slow()
+            b.engine.make_agent = lambda lane: slow
+            await b.chat.write(HERE, "ada", "hi")
+            await until(lambda: slow.asked)
+            await b.chat.write(HERE, "ada", "stop")
+            await asyncio.sleep(0.05)
+            slow.go.set()
+            await until(lambda: b.texts() == ["Stopped."])
+    run(go())
