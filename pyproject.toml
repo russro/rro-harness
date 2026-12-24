@@ -3,7 +3,7 @@ name = "rro-harness"
 version = "0.1.0"
 description = "Chat apps + CLI coding agents: a catalogue of features, small classes to build on, and operational harnesses"
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-MITNC-1.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
