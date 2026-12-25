@@ -53,6 +53,9 @@ class MemoryChat(ChatApp):
     async def react(self, ref, emoji):
         self.log.append(("react", ref, emoji))
 
+    async def private(self, user_id):
+        return Place(f"dm-{user_id}")
+
     async def open_thread(self, ref, title):
         return Place(ref.place.channel, ref.id)
 

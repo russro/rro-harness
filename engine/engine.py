@@ -24,12 +24,14 @@ from agents.process import Tree, same_process, started
 from chat.base import TOO_OLD, Button, ChatApp, ChatError, Click, Deleted, Edited, Event, Message, Place, Ref, Unreachable
 from chat.outgoing import refuse
 from engine import prompts
+from engine.routines import Routines, commitment
 from engine.store import Store, place_from, ref_from, ref_text
 
 STOP = Button("Stop", "stop")
+CANCEL = Button("Cancel", "cancel")
 WORDS = {"stop": {"stop", "/stop", "!stop"}, "new": {"/new", "!new"}, "help": {"/help", "!help"}}  # Slack keeps "/..." for itself, so also "!"
 HELP = ("Just write, also while I'm working. **stop** or the button ends what I'm doing, **!new** starts a new session "
-        "(I note down what matters first).")
+        "(I note down what matters first). What has to wait shows **Cancel**, which takes back only that message.")
 SOUND = {".ogg", ".mp3", ".m4a", ".wav", ".mp4", ".webm"}
 
 
@@ -39,6 +41,8 @@ class Settings:
     max_jobs: int = 2              # runs at the same time, all lanes together
     lane_per_thread: bool = False  # True: each thread has a worker and a session of its own
     status_every: float = 5        # seconds between two changes of the status message
+    queued_after: float = 4        # seconds after which a message that has to wait says so, with a Cancel button
+    routine_every: float = 20      # seconds between two looks at the clock
     # a session ends
     quiet_after: float = 55 * 60   # seconds without a message. A bit less than the provider's cache lasts, so that the handover is cheap
     max_tokens: int = 120_000      # or 60% of the model's window, if that is less
@@ -59,11 +63,13 @@ class Settings:
 class Engine:
     def __init__(self, chat: ChatApp, make_agent: Callable[[str], Agent], store: Store, settings: Settings | None = None,
                  hear: Callable[[Path], Awaitable[str | None]] | None = None, router: Callable[[list[str], str], str | None] | None = None,
-                 route: bool = False):
+                 route: bool = False, routines: Routines | None = None):
         """hear: from a recording to its text. router(texts, lane) -> a model's name, asked when a session starts.
         route=False: what it says is only written down (runs.suggested), to see whether it would be any good. True: it is used."""
         self.chat, self.make_agent, self.store, self.set = chat, make_agent, store, settings or Settings()
         self.hear, self.router, self.route = hear, router, route
+        self.routines = routines
+        self.hearing: dict[int, asyncio.Task] = {}  # seq of a message -> its recordings being turned into text
         self.lanes: dict[str, Lane] = {}
         self.slots = asyncio.Semaphore(self.set.max_jobs)
         self.working = 0
@@ -76,15 +82,16 @@ class Engine:
         await self._recover()
         self.chat.changes, self.chat.bookmarks = True, self.store
         listener, beat = asyncio.create_task(self.chat.run(self.on_event)), asyncio.create_task(self._beat())
+        clock = [asyncio.create_task(self._routines())] if self.routines else []
         for lane in self.store.lanes():
             self.lane(lane)
         try:
-            await asyncio.wait({listener, beat, self.crash}, return_when=asyncio.FIRST_COMPLETED)
-            for t in (listener, beat, self.crash):
+            await asyncio.wait({listener, beat, self.crash, *clock}, return_when=asyncio.FIRST_COMPLETED)
+            for t in (listener, beat, self.crash, *clock):
                 if t.done():
                     t.result()  # a crash must not go unnoticed: end, and let launchd or systemd start us again
         finally:
-            tasks = [listener, beat, *(w.task for w in self.lanes.values()), *self.side]
+            tasks = [listener, beat, *clock, *self.hearing.values(), *(w.task for w in self.lanes.values()), *self.side]
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)  # running agents are ended here, and their messages go back
@@ -95,6 +102,19 @@ class Engine:
         while True:
             self.store.beat()
             await asyncio.sleep(30)
+
+    async def _routines(self):
+        self.routines.recover()
+        while True:
+            try:
+                await self.routines.tick(self._due)
+            except Exception as e:  # the messages of people must not wait because of a routine
+                logger.exception(f"[engine] routines: {e}")
+            await asyncio.sleep(self.set.routine_every)
+
+    def _due(self, m: Message, channel: str) -> None:
+        if self.store.add(m, channel, "routine"):
+            self.lane(channel).poke()
 
     async def _recover(self) -> None:
         """What was going on when the last engine died: end what still runs, and put its messages back."""
@@ -143,6 +163,7 @@ class Engine:
         if word == "stop":
             if m.late:  # written while we were away: it means what was written before it, not what runs now
                 self.store.drop_before(lane, m.sent)
+                worker.tidy()
             elif not worker.stop():
                 self.store.put(lane, m.ref.place, "text", "Nothing is running here.")
         elif word == "new":
@@ -152,6 +173,8 @@ class Engine:
             self.store.put(lane, m.ref.place, "text", HELP)
         else:
             self.beside(self.chat.react(m.ref, "👀"))
+            if self.hear and any(Path(f).suffix.lower() in SOUND for f in m.files):
+                self.listen(self.store.message(m.ref.place.channel, m.ref.id), m.late)  # now, not at its turn: it may say "stop"
         worker.poke()
 
     async def _click(self, c: Click) -> None:
@@ -161,6 +184,9 @@ class Engine:
                 worker.stop()
             else:
                 await self._try(self.chat.delete(c.on))  # left over from a run that is long gone
+            return
+        if c.value == CANCEL.value:
+            await self._cancel(c)
             return
         channel = c.on.place.channel
         q = self.store.row("SELECT * FROM questions WHERE channel=? AND id=?", channel, c.on.id)
@@ -176,6 +202,57 @@ class Engine:
             self.store.do("UPDATE questions SET answer=? WHERE channel=? AND id=?", choice, channel, c.on.id)
         self.lane(q["lane"]).poke()
         await self._try(self.chat.edit(c.on, f"{q['text']}\n→ **{choice}** ({c.user_name})"))
+
+    async def _cancel(self, c: Click) -> None:
+        """Takes back the one message that the button belongs to, and nothing else."""
+        r = self.store.row("SELECT * FROM inbox WHERE channel=? AND notice=?", c.on.place.channel, ref_text(c.on))
+        if not r:
+            await self._try(self.chat.delete(c.on))
+        elif self.store.cancel(r["seq"]):
+            self.store.do("UPDATE inbox SET notice=NULL WHERE seq=?", r["seq"])
+            await self._try(self.chat.edit(c.on, f"Cancelled by {c.user_name}, I had not begun with it."))
+            self.lane(r["lane"]).poke()
+        else:
+            self.lane(r["lane"]).tidy()
+            if r["state"] == "given":
+                await self._try(self.chat.send(c.on.place, "Too late to cancel: I'm working on it. **stop** ends it."))
+
+    # --- voice ---
+    def listen(self, r, late: bool = False) -> asyncio.Task:
+        """The recordings of a message as text. One task for each message, whoever asks."""
+        if r["seq"] not in self.hearing:
+            t = self.hearing[r["seq"]] = asyncio.create_task(self._listen(r, late))
+            t.add_done_callback(lambda _: self.hearing.pop(r["seq"], None))
+        return self.hearing[r["seq"]]
+
+    async def _listen(self, r, late: bool) -> list[str]:
+        if r["heard"]:
+            return [r["heard"]]
+        texts, understood = [], True
+        for f in json.loads(r["files"]):
+            if Path(f).suffix.lower() not in SOUND:
+                continue
+            try:
+                text = await asyncio.wait_for(self.hear(Path(f)), 300)
+            except Exception as e:
+                logger.warning(f"[engine] could not transcribe: {type(e).__name__}: {e}")
+                text = None
+            understood = understood and bool(text)
+            texts.append(text or "(it could not be transcribed)")
+        if understood:  # kept, so that a second try and the next session know it too
+            self.store.do("UPDATE inbox SET heard=? WHERE seq=? AND deleted=0", "\n".join(texts), r["seq"])
+        if not r["text"].strip() and " ".join(texts).strip(" .!").lower() == "stop":
+            self._said_stop(r, late)
+        return texts
+
+    def _said_stop(self, r, late: bool) -> None:
+        worker = self.lane(r["lane"])
+        if late:
+            self.store.drop_before(r["lane"], r["sent"])
+        elif not worker.stop():
+            self.store.put(r["lane"], Place(r["channel"], r["thread"]), "text", "Nothing is running here.")
+        self.store.do("UPDATE inbox SET state='done' WHERE seq=? AND state='queued'", r["seq"])
+        worker.poke()
 
     def _edited(self, e: Edited) -> None:
         old = self.store.message(e.ref.place.channel, e.ref.id)
@@ -196,6 +273,7 @@ class Engine:
             self.store.delete(old["channel"], old["id"])
             if old["state"] == "given" and worker.agent.can.steer:
                 self._tell(old, e.ref, "deleted", f"[message {old['id']}, which you are working on, was deleted by its writer. Leave out what only it asked for.]")
+        worker.tidy()
         worker.poke()
 
     def _tell(self, old, ref: Ref, what: str, text: str) -> None:
@@ -229,6 +307,7 @@ class Lane:
         self.running: tuple[int, Place] | None = None
         self.steered: dict[str, int] = {}  # key -> seq of the messages passed on during this run
         self.stopping = False
+        self.showing = asyncio.Lock()  # one look at the Cancel buttons at a time
         self.task = asyncio.create_task(self._work())
         self.task.add_done_callback(self._ended)
 
@@ -240,6 +319,31 @@ class Lane:
         self.wake.set()
         if self.running and self.agent.can.steer:
             self.e.beside(self._steer(*self.running))
+        self.e.beside(self._announce())
+
+    def tidy(self) -> None:
+        self.e.beside(self._tidy())
+
+    async def _announce(self) -> None:
+        """Whatever still waits after a moment says so, each message with a Cancel button of its own."""
+        await asyncio.sleep(self.set.queued_after)
+        async with self.showing:
+            for r in self.store.unannounced(self.name, time.time() - self.set.queued_after + 0.01):
+                place = Place(r["channel"], r["thread"])
+                if self.running and self.running[1] == place and self.agent.can.steer:
+                    continue  # the run that is going on takes it up
+                ref = (await self.e.chat.send(place, "In the queue, not begun yet.", [CANCEL], reply_to=r["id"]))[-1]
+                self.store.do("UPDATE inbox SET notice=? WHERE seq=?", ref_text(ref), r["seq"])
+        await self._tidy()  # its turn may have come meanwhile
+
+    async def _tidy(self) -> None:
+        async with self.showing:
+            for r in self.store.old_notices(self.name):
+                try:
+                    await self.e.chat.delete(ref_from(r["notice"]))
+                except ChatError:
+                    self.store.put(self.name, Place(r["channel"], r["thread"]), "delete", r["notice"])
+                self.store.do("UPDATE inbox SET notice=NULL WHERE seq=?", r["seq"])
 
     def _started(self, run: int, pid: int) -> None:
         self.store.set_run(run, pid=pid, began=started(pid))
@@ -254,6 +358,7 @@ class Lane:
         return True
 
     async def _work(self) -> None:
+        self.e.beside(self._announce())  # after a start: buttons that are left, messages that wait
         while True:
             self.wake.clear()
             next_out = await self._deliver()
@@ -303,7 +408,7 @@ class Lane:
 
     async def _run(self) -> None:
         instructions, s = self._instructions(), self.store.session(self.name)
-        rules = hashlib.sha256(f"{self.agent.name}\n{getattr(self.agent, 'model', '')}\n{instructions}".encode()).hexdigest()[:16]
+        rules = hashlib.sha256(f"{self.agent.name}\n{getattr(self.agent, 'model', '')}\n{instructions}\n{prompts.RULES}".encode()).hexdigest()[:16]
         if s["id"] and (why := self._why_end(s, rules)):
             if not await self._end_session(why):
                 return
@@ -316,6 +421,7 @@ class Lane:
         answer, first, clock = Answer("", "failed"), [], None
         try:
             first = self.store.take(self.name, run, place)
+            self.tidy()
             self.running = begun  # from here on a Stop counts, and new messages may be passed on once the agent has started
             self.agent.on_start = lambda pid: self._started(run, pid)
             self.agent.step = ""
@@ -329,7 +435,7 @@ class Lane:
             fresh, ended = not s["id"], self.store.last_end(self.name)
             text = prompts.prompt(new, instructions if fresh else "", self.store.handover(self.name) if fresh else None,
                                   ended["why"] if fresh and ended and self.agent.can.sessions else "",
-                                  self.store.recent(self.name, self.set.recent) if fresh else (), s["last"], any(r["cut"] for r in first))
+                                  self.store.recent(self.name, self.set.recent) if fresh else (), s["last"], any(r["cut"] for r in first), self._todo(first))
             model = self._model(run, [r["text"] for r in first]) if fresh else s["model"]
             if self.stopping:
                 answer = Answer("", "stopped", s["id"])
@@ -357,6 +463,8 @@ class Lane:
         for r in first:
             if r["kind"] == "message" and answer.problem != "limit":
                 self.e.beside(self.e.chat.react(Ref(Place(r["channel"], r["thread"]), r["id"]), "⚠️" if answer.problem else "✅"))
+        if answer.problem in ("failed", "limit", "login"):
+            self.e.beside(self._announce())  # it waits again
         s = self.store.session(self.name)
         if s["id"] and not answer.problem and self._big(s):  # now, while the provider still has it in its cache
             await self._deliver()
@@ -396,7 +504,9 @@ class Lane:
             elif a.problem == "failed":
                 logger.warning(f"[engine] run {run} in {self.name} failed: {a.text[-500:]}")
                 result = self.store.failed(run, self.set.tries, self.set.first_wait, self.set.longest_wait)
-                if result == "gave_up":
+                if result == "gave_up" and first[0]["kind"] == "routine":
+                    put("text", f"⚠️ {first[0]['name']} failed {self.set.tries} times, so it is left out this time.")
+                elif result == "gave_up":
                     put("text", f"I tried this {self.set.tries} times and it didn't work, so I've stopped. Write again if you still want it.", reply=reply)
                 elif max(r["tries"] for r in first) == 0:  # the first time. After that only the end is worth a line
                     put("text", "That didn't work. I'll try again by myself.", reply=reply)
@@ -410,7 +520,7 @@ class Lane:
                 elif a.problem == "timeout":
                     put("text", "This took too long, so I ended it. Tell me to go on if you still want it.", reply=reply)
                 else:
-                    self._put_answer(put, a.text, reply)
+                    self._put_answer(put, a.text, reply, place, self._rows(first))
             # a new session that a limit ended before it began knows nothing, not even its instructions
             began = self.store.session(self.name)["id"] or not a.problem or a.tokens
             if a.session and began and self.agent.can.sessions and a.problem != "failed":
@@ -421,12 +531,66 @@ class Lane:
         allowed = self.set.send_from
         return allowed(self.name) if callable(allowed) else allowed
 
-    def _put_answer(self, put, text: str, reply: str | None) -> None:
+    # --- whose is what ---
+    def _alone(self, person: str, channel: str) -> bool:
+        return self.e.chat.people.get(channel) == {person}
+
+    def _rows(self, first: list) -> dict:
+        """ID -> message, for all that this run was given."""
+        return {r["id"]: r for r in [*first, *(self.store.row("SELECT * FROM inbox WHERE seq=?", s) for s in self.steered.values())]}
+
+    @staticmethod
+    def _person(rows: dict, message: str = "") -> str | None:
+        """Who it was. None if several people wrote and the agent didn't say which of them it means."""
+        if message in rows:
+            return rows[message]["sender"]
+        people = {r["sender"] for r in rows.values()}
+        return people.pop() if len(people) == 1 else None
+
+    def _todo(self, first: list) -> list[str]:
+        """What is open for those who wrote. Where others read along, only what was said there."""
+        who = {(r["sender"], r["name"], r["channel"]) for r in first if r["kind"] == "message"}
+        return [f"{name}: {commitment(c)}" for person, name, channel in sorted(who, key=str)
+                for c in self.store.commitments(person, None if self._alone(person, channel) else channel)[:30]]
+
+    def _keep(self, said: prompts.Said, rows: dict, channel: str, clean) -> list[str]:
+        """Write the to-dos down and say so. In one transaction with the answer: if the person reads "saved", it is."""
+        out = []
+        for t in said.todo:
+            text, due = clean(t["text"])[:500], t["due"] or None
+            person = self._person(rows, t["message"])
+            if not person:
+                out.append(f"⚠️ Not saved, because I can't tell whose it is: {text}")
+                continue
+            try:
+                due = due and time.strftime("%Y-%m-%d", time.strptime(due, "%Y-%m-%d"))
+            except ValueError:
+                due = None
+            source = t["message"] if t["message"] in rows else next(reversed(rows))
+            number = self.store.commit_to(person, channel, source, text, due)
+            out.append(f"📌 Saved as #{number}: {text}" + (f" (due {due})" if due else f" (no date: {t['due']!r} is none I can read)" if t["due"] else ""))
+        person = self._person(rows)
+        for state, numbers, sign in (("done", said.done, "☑️ Done"), ("dropped", said.dropped, "Dropped")):
+            for n in numbers:
+                r = person and self.store.close_commitment(n, person, None if self._alone(person, channel) else channel, state)
+                out.append(f"{sign}: #{n} {r['text']}" if r else f"⚠️ There is no open #{n} here, so nothing changed.")
+        return out
+
+    def _put_answer(self, put, text: str, reply: str | None, place: Place, rows: dict) -> None:
         said = prompts.read_answer(text)
         hidden = [s for s in self.set.secrets if len(s) >= 8]
         clean = lambda t: _without(t, hidden)  # noqa: E731
-        if said.text or not (said.files or said.ask):
-            put("text", clean(said.text) or "(no answer)", reply=reply)
+        kept, private, person = self._keep(said, rows, place.channel, clean), clean(said.private), self._person(rows)
+        if private and person and self._alone(person, place.channel):  # nobody else reads here
+            said.text, private = f"{said.text}\n\n{said.private}".strip(), ""
+        if private and not said.text:
+            said.text = "I've written to you privately." if person else ""
+        if said.text or kept or not (said.files or said.ask or private):
+            put("text", "\n\n".join(t for t in (clean(said.text), "\n".join(kept)) if t) or "(no answer)", reply=reply)
+        if private and person:
+            put("private", private, [person])
+        elif private:
+            put("text", "⚠️ I have something private, but several people wrote and I can't tell for whom it is. Ask me again, one of you.")
         for f in said.files:
             why = refuse(f, self._send_from(), hidden)
             put("text", f"📎 {Path(f).name} was not sent: {why}.") if why else put("file", str(Path(f).expanduser().resolve()))
@@ -435,15 +599,16 @@ class Lane:
 
     # --- during a run ---
     async def _compose(self, r) -> str:
-        files, heard = json.loads(r["files"]), []
-        for f in files:
-            if self.e.hear and Path(f).suffix.lower() in SOUND:
-                try:
-                    heard.append(await asyncio.wait_for(self.e.hear(Path(f)), 300) or "(nothing understood)")
-                except Exception as e:
-                    logger.warning(f"[engine] could not transcribe: {type(e).__name__}: {e}")
-                    heard.append("(it could not be transcribed)")
-        return prompts.one(r["name"] or "?", r["id"], r["sent"], r["text"], files, heard)
+        files, heard, text = json.loads(r["files"]), [], r["text"]
+        if self.e.hear and any(Path(f).suffix.lower() in SOUND for f in files):
+            task = self.e.listen(r)
+            while not task.done() and not self.stopping:  # Stop must not wait for the end of a long recording
+                await asyncio.wait({task}, timeout=0.2)
+            heard = task.result() if task.done() and not task.cancelled() else []
+        if r["kind"] == "routine" and self.e.routines:
+            text += "\n\n" + await self.e.routines.facts(r["id"])
+        under = self.store.said_in(r["channel"], r["thread"]) if r["thread"] else None
+        return prompts.one(r["name"] or "?", r["id"], r["sent"], text, files, heard, r["thread"], under)
 
     async def _steer(self, run: int, place: Place) -> None:
         if not self.agent.group:  # not started yet, or over: the queue has it
@@ -536,8 +701,12 @@ class Lane:
             ref = (await chat.send(place, r["body"], [Button(o, str(i)) for i, o in enumerate(options)]))[-1]
             self.store.do("INSERT OR REPLACE INTO questions (channel, id, lane, text, options) VALUES (?,?,?,?,?)",
                           ref.place.channel, ref.id, self.name, r["body"], r["options"])
+        elif r["kind"] == "private":
+            await chat.send(await chat.private(json.loads(r["options"])[0]), r["body"])
         else:
-            await chat.send(place, r["body"], reply_to=r["reply_to"])
+            ref = (await chat.send(place, r["body"], reply_to=r["reply_to"]))[0]
+        if r["kind"] in ("text", "question"):  # somebody may open a thread under it
+            self.store.do("UPDATE outbox SET sent_id=? WHERE id=?", ref.id, r["id"])
 
 
 def _without(text: str, secrets: list[str]) -> str:

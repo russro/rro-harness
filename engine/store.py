@@ -18,7 +18,7 @@ from pathlib import Path
 
 from chat.base import Message, Place, Ref
 
-VERSION = 1
+VERSION = 2
 TABLES = """
 CREATE TABLE inbox (seq INTEGER PRIMARY KEY, channel TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, thread TEXT, lane TEXT NOT NULL,
   sender TEXT, name TEXT, text TEXT NOT NULL, files TEXT NOT NULL DEFAULT '[]', sent REAL NOT NULL, state TEXT NOT NULL DEFAULT 'queued',
@@ -40,6 +40,16 @@ CREATE TABLE holds (provider TEXT PRIMARY KEY, until REAL NOT NULL, why TEXT NOT
 CREATE TABLE bookmarks (channel TEXT PRIMARY KEY, id TEXT NOT NULL);
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 """
+# What each format has more than the one before. A new file gets TABLES and then all of these too, so both ways end at the same place.
+STEPS = {2: """
+ALTER TABLE inbox ADD COLUMN heard TEXT;
+ALTER TABLE inbox ADD COLUMN arrived REAL NOT NULL DEFAULT 0;
+ALTER TABLE inbox ADD COLUMN notice TEXT;
+ALTER TABLE outbox ADD COLUMN sent_id TEXT;
+CREATE TABLE commitments (id INTEGER PRIMARY KEY, person TEXT NOT NULL, channel TEXT NOT NULL, message TEXT, text TEXT NOT NULL, due TEXT,
+  state TEXT NOT NULL DEFAULT 'open', created REAL NOT NULL, closed REAL);
+CREATE TABLE routine_runs (name TEXT NOT NULL, due REAL NOT NULL, began REAL NOT NULL, result TEXT NOT NULL, note TEXT, PRIMARY KEY (name, due));
+"""}
 
 
 class InUse(Exception):
@@ -75,15 +85,26 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")  # also after a power cut
         have = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if have == 0:
-            with self.all_or_nothing():
-                for statement in TABLES.split(";\n"):
-                    if statement.strip():
-                        self.db.execute(statement)
-                self.db.execute(f"PRAGMA user_version={VERSION}")
-        elif have != VERSION:
+        if have > VERSION:
             raise RuntimeError(f"{self.path} has the format {have}, this program knows {VERSION}")
+        if have < VERSION:
+            self._upgrade(have)
         self._lock = None
+
+    def _upgrade(self, have: int) -> None:
+        """All or nothing. Of a file that is in use a copy stays beside it, because an older program can't read the new format."""
+        if have:
+            copy = Path(f"{self.path}.v{have}")
+            os.close(os.open(copy, os.O_CREAT | os.O_RDWR, 0o600))
+            with contextlib.closing(sqlite3.connect(copy)) as old:
+                self.db.backup(old)
+        with self.all_or_nothing():
+            have = self.db.execute("PRAGMA user_version").fetchone()[0]  # another process may have been faster
+            todo = ([TABLES] if have == 0 else []) + [STEPS[v] for v in range(max(have, 1) + 1, VERSION + 1)]
+            for statement in ";\n".join(todo).split(";\n"):
+                if statement.strip():
+                    self.db.execute(statement)
+            self.db.execute(f"PRAGMA user_version={VERSION}")
 
     def lock(self) -> None:
         """Two engines on one file would do everything twice."""
@@ -124,10 +145,10 @@ class Store:
     def add(self, m: Message, lane: str, kind: str = "message", state: str = "queued") -> bool:
         """True if it is new. The same message again changes nothing. A new one lets those try again that wait after a failure."""
         with self.all_or_nothing():
-            new = self.do("INSERT OR IGNORE INTO inbox (channel, id, kind, thread, lane, sender, name, text, files, sent, state) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            new = self.do("INSERT OR IGNORE INTO inbox (channel, id, kind, thread, lane, sender, name, text, files, sent, state, arrived) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                           m.ref.place.channel, m.ref.id, kind, m.ref.place.thread, lane, m.sender_id, m.sender_name, m.text,
-                          json.dumps([str(f) for f in m.files]), m.sent, state) == 1
-            if new and state == "queued":
+                          json.dumps([str(f) for f in m.files]), m.sent, state, time.time()) == 1
+            if new and state == "queued" and kind != "routine":
                 self.do("UPDATE inbox SET not_before=0 WHERE lane=? AND state='queued'", lane)
         return new
 
@@ -139,10 +160,22 @@ class Store:
 
     def delete(self, channel: str, id: str) -> None:
         """Gone means gone: the text too."""
-        self.do("UPDATE inbox SET deleted=1, text='', files='[]', state=CASE state WHEN 'queued' THEN 'deleted' ELSE state END WHERE channel=? AND id=?", channel, id)
+        self.do("UPDATE inbox SET deleted=1, text='', heard=NULL, files='[]', state=CASE state WHEN 'queued' THEN 'deleted' ELSE state END WHERE channel=? AND id=?", channel, id)
+
+    def cancel(self, seq: int) -> bool:
+        """Take back one message that nobody has begun with. False: too late."""
+        return self.do("UPDATE inbox SET state='cancelled' WHERE seq=? AND state='queued'", seq) == 1
+
+    def unannounced(self, lane: str, before: float) -> list[sqlite3.Row]:
+        """What people wrote that has been waiting since before that time and shows no Cancel yet."""
+        return self.rows("SELECT * FROM inbox WHERE lane=? AND kind='message' AND state='queued' AND notice IS NULL AND arrived<=? ORDER BY sent, seq", lane, before)
+
+    def old_notices(self, lane: str) -> list[sqlite3.Row]:
+        """Cancel buttons of messages that don't wait any more."""
+        return self.rows("SELECT * FROM inbox WHERE lane=? AND notice IS NOT NULL AND state<>'queued'", lane)
 
     def drop_before(self, lane: str, sent: float) -> int:
-        return self.do("UPDATE inbox SET state='done' WHERE lane=? AND state='queued' AND sent<?", lane, sent)
+        return self.do("UPDATE inbox SET state='done' WHERE lane=? AND state='queued' AND kind<>'routine' AND sent<?", lane, sent)
 
     def next_time(self, lane: str) -> float | None:
         """When there is something to do here; None: nothing waits."""
@@ -163,11 +196,14 @@ class Store:
         return run, place
 
     def take(self, lane: str, run: int, place: Place) -> list[sqlite3.Row]:
-        """All that waits there, for this run, oldest first. Called again during the run: that is steering."""
+        """All that waits there, for this run, oldest first. Called again during the run: that is steering.
+        A routine is a run of its own: it is neither mixed with what people wrote nor passed to a run that is going on."""
         now = time.time()
         with self.all_or_nothing():
             found = self.rows("SELECT * FROM inbox WHERE lane=? AND channel=? AND thread IS ? AND state='queued' AND not_before<=? ORDER BY sent, seq",
                               lane, place.channel, place.thread, now)
+            begun = self.row("SELECT 1 FROM inbox WHERE run=?", run)
+            found = found[:1] if found and found[0]["kind"] == "routine" and not begun else [r for r in found if r["kind"] != "routine"]
             for r in found:
                 self.do("UPDATE inbox SET state='given', run=?, tries=tries+1 WHERE seq=?", run, r["seq"])
         return found
@@ -237,11 +273,34 @@ class Store:
 
     def recent(self, lane: str, n: int) -> list[tuple[float, str, str, str]]:
         """The last n messages both ways, oldest first: (time, who, id, text)."""
-        got = [(r["sent"], r["name"] or "?", r["id"], r["text"]) for r in self.rows(
+        got = [(r["sent"], r["name"] or "?", r["id"], " ".join(t for t in (r["text"], r["heard"] and f"(said) {r['heard']}") if t)) for r in self.rows(
             "SELECT * FROM inbox WHERE lane=? AND deleted=0 AND state IN ('done','gave_up') ORDER BY sent DESC LIMIT ?", lane, n)]
         said = [(r["created"], "you", "", r["body"]) for r in self.rows(
             "SELECT * FROM outbox WHERE lane=? AND kind IN ('text','question') AND state<>'failed' ORDER BY id DESC LIMIT ?", lane, n)]
         return sorted(got + said)[-n:]
+
+    def said_in(self, channel: str, id: str) -> tuple[str, str] | None:
+        """Who wrote a message, and what: also one of ours. For the first message of a thread."""
+        if r := self.message(channel, id):
+            return r["name"] or "?", r["text"] or r["heard"] or ""
+        r = self.row("SELECT body FROM outbox WHERE sent_id=? AND json_extract(place, '$[0]')=? AND kind IN ('text','question')", id, channel)
+        return ("you", r["body"]) if r else None
+
+    # --- what people asked us to keep in mind ---
+    def commit_to(self, person: str, channel: str, message: str | None, text: str, due: str | None) -> int:
+        return self.db.execute("INSERT INTO commitments (person, channel, message, text, due, created) VALUES (?,?,?,?,?,?)",
+                               (person, channel, message, text, due, time.time())).lastrowid
+
+    def commitments(self, person: str, channel: str | None = None) -> list[sqlite3.Row]:
+        """What is open for this person, the most urgent first. channel: only what was said there."""
+        return self.rows("SELECT * FROM commitments WHERE person=? AND state='open' AND (? IS NULL OR channel=?) ORDER BY due IS NULL, due, id", person, channel, channel)
+
+    def close_commitment(self, id: int, person: str, channel: str | None, state: str) -> sqlite3.Row | None:
+        """state: done or dropped. None: there is no such open one that may be seen from there."""
+        r = next((r for r in self.commitments(person, channel) if r["id"] == id), None)
+        if r:
+            self.do("UPDATE commitments SET state=?, closed=? WHERE id=?", state, time.time(), id)
+        return r
 
     # --- limits ---
     def hold(self, provider: str):

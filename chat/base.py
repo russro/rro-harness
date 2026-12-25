@@ -142,8 +142,8 @@ class ChatApp(ABC):
 
     @staticmethod
     def expired(sent: float, value: str) -> bool:
-        """Whether a click comes too late. sent: when the message with the button was written, in Unix time. Stop always counts."""
-        return value != "stop" and time.time() - sent > ANSWER_WITHIN
+        """Whether a click comes too late. sent: when the message with the button was written, in Unix time. Stop and Cancel always count."""
+        return value not in ("stop", "cancel") and time.time() - sent > ANSWER_WITHIN
 
     # --- every app needs these ---
     @abstractmethod
@@ -183,6 +183,10 @@ class ChatApp(ABC):
 
     async def typing(self, place: Place) -> None:
         """Decoration, so doing nothing is fine."""
+
+    async def private(self, user_id: str) -> Place:
+        """Where only this person reads. An app without it must say so, never answer somewhere else."""
+        raise ChatError(f"{self.name} can't write to one person alone")
 
     async def open_thread(self, ref: Ref, title: str) -> Place:
         """A thread under a message. Without threads the talk goes on in the same place."""

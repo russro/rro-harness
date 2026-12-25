@@ -158,6 +158,15 @@ class DiscordChat(ChatApp):
         except (ChatError, *FAILED):
             pass  # decoration
 
+    async def private(self, user_id):
+        try:
+            user = self.client.get_user(int(user_id)) or await self.client.fetch_user(int(user_id))
+            return Place(str((user.dm_channel or await user.create_dm()).id))
+        except FAILED as e:
+            raise failed("could not open a direct message", e) from e
+        except AttributeError as e:
+            raise Unreachable("not connected to Discord yet") from e
+
     async def open_thread(self, ref, title):
         if ref.place.thread:
             return ref.place  # no threads inside threads

@@ -1,0 +1,49 @@
+# Copy to routines.yaml and name it under engine.routines in config.yaml. Every setting is explained at the top of engine/routines.py.
+# It is read again when it changes. Keep it outside the agents' folders if they should not change their own schedule.
+#
+# One briefing, and the stand-up is part of it. Before you add a routine, see whether one of these can carry it.
+# Put what is private in a channel that only its owner reads: others there means that only what was said there is shown.
+routines:
+  briefing:
+    channel: D0EXAMPLE
+    owner: U0EXAMPLE
+    at: "07:45"
+    days: mon-fri
+    zone: Europe/Berlin
+    facts: [commitments, routines, sources, work]
+    prompt: |
+      Write the morning briefing, at most 15 lines, with the stand-up in it:
+      1. Outstanding: to-dos that are overdue or due this week, and work that was given up or still waits.
+      2. Blockers: what waits for somebody, and for whom.
+      3. Changed since the last briefing.
+      4. The three things that matter most today, with one reason each.
+      Name every routine marked LATE and every source marked STALE with its owner. If something above rests on a stale source, say so there.
+
+  # Maintenance. Each has one area and looks with a script first, so a day on which all is well costs nothing.
+  repositories:
+    channel: C0EXAMPLE
+    owner: U0EXAMPLE
+    at: "06:30"
+    check: ["python3", "~/maintenance/repositories.py"]   # yours: prints failed builds, old pull requests, security notices; nothing if there are none
+    prompt: Only the repositories. Say what broke, since when and why, and propose the repair.
+
+  integrations:
+    channel: C0EXAMPLE
+    owner: U0EXAMPLE
+    at: ["06:40", "14:40"]
+    check: ["python3", "~/maintenance/integrations.py"]   # yours: logs in to each service and prints those that refuse
+    prompt: Only the connections to other services. Say which one fails, what no longer works because of it, and what its owner has to do.
+
+  upkeep:
+    channel: D0EXAMPLE
+    owner: U0EXAMPLE
+    at: "16:00"
+    days: fri
+    facts: [commitments, routines, sources]
+    prompt: |
+      The week's look at the upkeep itself. Which routine was late or failed, and is the cause gone? Which source is stale? Which to-do has been
+      open for weeks: ask whether it is still wanted. Is there something new that nobody looks after yet, or a routine nobody needs any more?
+
+sources:
+  handbook: {path: ~/handbook, max_age_hours: 168, owner: U0EXAMPLE}
+  tracker: {command: ["python3", "~/maintenance/tracker_is_fresh.py"], owner: U0EXAMPLE}   # yours: ends with an error if the data is old

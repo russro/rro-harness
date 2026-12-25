@@ -113,6 +113,8 @@ engine:
   args: []                       # more options for the command
   env: []                        # names of variables the agent may see besides PATH, HOME and the like: [ANTHROPIC_API_KEY]
   timeout_s: 3600                # for one run
+  voice: false                   # true: recordings become text; needs the worker of harnesses/transcriber
+  routines: ""                   # a file like engine/routines.example.yaml: briefing, upkeep, sources
   send_files: false              # true: files from the channel's own folder may be sent into the chat
   settings: {}                   # any field of Settings in engine/engine.py: {max_jobs: 3, tries: 2}
   router: observe                # off, observe (writes down what it would choose) or on: harnesses/model_router

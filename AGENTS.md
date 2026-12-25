@@ -21,11 +21,15 @@ Whoever can write to the agent can run commands as the account it runs under. Re
 `README.md`. Ask your person who may write to it, on which machine it runs, and whether their employer
 allows an agent with a shell there. Don't choose these for them.
 
+## When you add something
+Whatever has to go on working needs three answers in the same change: who owns it, how one sees that it works, and which routine looks (`features/routines.md`). Extend a
+routine before you add one. Say what you tested and what not, with what you saw, before you call it done.
+
 ## Map
 | Where | What | State |
 |---|---|---|
 | `features/` | The catalogue | complete for what we run |
-| `engine/` | Queue on disk, a worker per channel, sessions, handovers, limits, for any chat app and agent | new; working, tested with crashes, not in daily use |
+| `engine/` | Queue on disk, a worker per channel, sessions, handovers, limits, to-dos, routines, for any chat app and agent | new; working, tested with crashes, not in daily use |
 | `chat/` | `ChatApp` and its versions: `memory.py`, `discord_app.py`, `slack_app.py`; `spare.py` joins two; `outgoing.py` checks files | new, tested with stand-ins, not on a real server or workspace |
 | `agents/` | `Agent`; `CommandAgent` runs any CLI from a template; `stream.py` has Claude Code (tried for real) and Codex (stand-in) | new |
 | `examples/` | A bot in one file, to read | example |

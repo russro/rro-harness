@@ -20,7 +20,7 @@ uv run python -m engine --check       # says what is missing, starts nothing
 uv run python -m engine
 ```
 Slack's app settings are at the top of `chat/slack_app.py`. In the chat: **stop** (or the button), **!new**, **!help**. `--status` shows the
-queue and ends with 1 if the engine gave no sign of life for 2 minutes: call it from cron or launchd and report by another route.
+queue and ends with 1 if the engine gave no sign of life for 2 minutes, `--routines` ends with 1 if a routine is late: call both from cron or launchd and report by another route.
 
 To build on it from your own program: `Engine(chat, make_agent, Store(path), Settings(...))`, see the top of `engine.py`.
 
@@ -30,7 +30,17 @@ To build on it from your own program: `Engine(chat, make_agent, Store(path), Set
 | `store.py` | The SQLite file: inbox, runs, outbox, questions, sessions, handovers, limits, bookmarks |
 | `engine.py` | `Engine` sorts what comes in, `Lane` is the worker of a channel. `Settings` has every number |
 | `prompts.py` | What the agent is told, the handover, and the block with which it sends files and asks questions |
+| `routines.py` | What comes back at set times, its receipts, and sources that can go stale. Example: `routines.example.yaml` |
 | `__main__.py` | The program: reads `config.yaml` |
+
+## What people can do
+- **Answers stay where the question was**, in the channel or in its thread. In a thread the agent is told what the thread is about. Only what is private goes out as a direct message,
+  and if that can't be delivered the channel gets a note without the content.
+- **Stop** is on the status message, which stands where the question was: in the channel for a question in the channel. It ends that run and nothing else.
+- **Cancel** is on each message that has to wait longer than `queued_after`. It takes back that one. If the work has begun by then, it says so.
+- **Voice** (`voice: true`): a recording is turned into text once and kept with the message, so a second try and the next session know it. "Stop" can be said. Both buttons work as for text.
+- **To-dos**: "remind me to ..." is written down and confirmed by the program, not by the agent: `features/commitments.md`.
+- **Routines**: a briefing, and upkeep with owners and receipts: `features/routines.md`.
 
 ## What is guaranteed
 - **Late, not lost.** A message is stored before anything else happens. The run, its messages, the session and the answer are settled in one

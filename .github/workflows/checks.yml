@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv run pytest -q tests/test_engine.py tests/test_stream_agents.py tests/test_process_tree.py tests/test_slack_catch_up.py tests/test_chat.py tests/test_chat_api.py
+      - run: uv run pytest -q tests/test_engine.py tests/test_engine_people.py tests/test_stream_agents.py tests/test_process_tree.py tests/test_slack_catch_up.py tests/test_chat.py tests/test_chat_api.py
 
   test-and-scrub:
     runs-on: ubuntu-latest

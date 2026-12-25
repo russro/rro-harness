@@ -45,7 +45,7 @@ class Workspace:
                 at, size = int(a.get("cursor") or 0), min(self.page, a["limit"])
                 more = str(at + size) if at + size < len(found) else ""
                 return {"messages": found[at:at + size], "response_metadata": {"next_cursor": more}}
-            return {"ts": "9.9", "user": {"real_name": "Ada"}}
+            return {"ts": "9.9", "user": {"real_name": "Ada"}, "channel": {"id": "D1"}}
         return call
 
 
@@ -213,3 +213,27 @@ def test_the_token_goes_only_to_slack(bed, monkeypatch):
     for url in ("https://slack.com.evil.example/x", "http://files.slack.com/x", "https://evilslack.com/x", None):
         assert run(chat._save("1.1", {"id": "F1", "url_private_download": url})) is None
     assert run(chat._save("1.1", {"id": "F1", "url_private_download": "https://files.slack.com/x", "size": 10 ** 9})) is None
+
+
+def test_a_private_message_opens_the_conversation_with_this_person(bed):
+    chat, slack, _ = bed
+
+    async def go():
+        assert await chat.private("U7") == Place("D1")
+        assert slack.calls[-1] == ("conversations_open", {"users": "U7"})
+    run(go())
+
+
+def test_the_cancel_button_is_found_again_by_its_click(bed):
+    """The place in a click must be the one under which the button was sent, in the channel and in a thread. It never expires."""
+    chat, slack, _ = bed
+
+    async def go():
+        async def ack():
+            pass
+        for thread in (None, "5.5"):
+            sent = (await chat.send(Place("C1", thread), "In the queue", [Button("Cancel", "cancel")]))[-1]
+            await chat.on_click(ack, {"message": {"ts": sent.id, **({"thread_ts": thread} if thread else {})}, "channel": {"id": "C1"},
+                                     "user": {"id": "U7"}, "actions": [{"value": "cancel"}]})
+            assert chat.got[-1].on == sent and chat.got[-1].value == "cancel"
+    run(go())

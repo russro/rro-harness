@@ -37,7 +37,15 @@ message that was passed to a running agent marked as done only after the agent c
 ## From `minimal_bot.py` to the engine
 Its queue was in memory, so there is nothing to carry over. Fill in the section `engine` of `config.yaml` and run `python -m engine --check`. The agent
 is stricter than before: `minimal_bot.py` ran it without any permission checks.
-The database has a format number. A later version that changes it will say how to move; this one starts at 1.
+
+## From the first engine (`14d7ab9`) to the one with Cancel, to-dos and routines
+Pull, stop the engine, start it. Nothing in `config.yaml` has to change; `voice` and `routines` are new and off.
+- **The database** goes from format 1 to 2 at the first start, in one transaction. A copy of the old one stays beside it (`engine.db.v1`). To go back: stop, put the copy in its place, start the
+  old version. What came in since is not in the copy. Delete the copy when you no longer need it: it holds conversations.
+- **Sessions** end once, with their handover, because the agent's rules have changed.
+- **Slack**: private answers need the scope `im:write`. To write to the bot in a direct message, see the top of `chat/slack_app.py`. Install the app again after adding scopes.
+- **Your own bot, not this engine?** Take `engine/routines.py` with the two tables `commitments` and `routine_runs`, `_keep` in `engine/engine.py` for the confirmation, and `_announce`, `_tidy` and `_cancel` for the button.
+- **You have a scheduler already?** Keep one. Move its jobs into `routines.yaml` or leave this off; two would report twice.
 
 ## If you took `end_group` from `9f3aff6`
 It ends one process group, and that is not everything: Claude Code gives each shell command a session of its own, so background jobs of commands

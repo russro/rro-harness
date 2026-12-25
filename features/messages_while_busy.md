@@ -11,6 +11,8 @@ middle of the job. Everything else is answered in order.
 2. **Steering.** While a job runs, new messages are passed to the running agent, which sees them between two steps.
    This needs an agent CLI that accepts input during a run.
 
+What has to wait says so and has a Cancel button of its own, so that nobody has to stop the running job to take back another one.
+
 `engine/` has both levels. `examples/minimal_bot.py` has a queue in memory only, so a restart loses it.
 
 **What went wrong**

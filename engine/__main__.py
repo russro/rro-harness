@@ -3,6 +3,7 @@
     python -m engine            run it
     python -m engine --check    look whether everything it needs is there; starts nothing
     python -m engine --status   what it is doing. Exit code 1 if it gave no sign of life for 2 minutes: for a check from outside
+    python -m engine --routines what comes back when, whose it is, and how it went the last time. Exit code 1 if one is late
     python -m engine --release  don't wait for the end of a usage limit or a missing login: try again now
 """
 from __future__ import annotations
@@ -42,7 +43,17 @@ def problems() -> list[str]:
         out.append(f"the command {program} is not in PATH")
     if (path := setting("instructions")) and not config.resolve_path(path).is_file():
         out.append(f"there is no file {path} (engine.instructions)")
+    if path := setting("routines"):
+        from engine.routines import Wrong, read
+        try:
+            read(config.resolve_path(path).read_text(), people())
+        except (OSError, Wrong) as e:
+            out.append(f"{path} (engine.routines): {e}")
     return out
+
+
+def people() -> dict[str, set[str]]:
+    return {str(c): {str(u) for u in users or []} for c, users in (setting("channels") or {}).items()}
 
 
 def folder(lane: str) -> Path:
@@ -63,13 +74,12 @@ def make_agent(lane: str):
 
 
 def make_chat():
-    people = {str(c): {str(u) for u in users or []} for c, users in (setting("channels") or {}).items()}
     downloads = config.resolve_path(setting("db", "state/engine.db")).parent / "downloads"
     if setting("chat", "slack") == "discord":
         from chat.discord_app import DiscordChat
-        return DiscordChat(os.environ["DISCORD_TOKEN"], people, downloads)
+        return DiscordChat(os.environ["DISCORD_TOKEN"], people(), downloads)
     from chat.slack_app import SlackChat
-    return SlackChat(os.environ["SLACK_BOT_TOKEN"], os.environ["SLACK_APP_TOKEN"], people, downloads)
+    return SlackChat(os.environ["SLACK_BOT_TOKEN"], os.environ["SLACK_APP_TOKEN"], people(), downloads)
 
 
 def make_router():
@@ -85,6 +95,21 @@ def make_router():
     return suggest
 
 
+def make_routines(store):
+    if not (path := setting("routines")):
+        return None
+    from agents.process import clean_env
+    from engine.routines import Routines
+    return Routines(store, config.resolve_path(path), people(), clean_env(setting("env", [])))
+
+
+def make_hear():
+    if not setting("voice", False):
+        return None
+    from harnesses.transcriber.transcriber import text_of
+    return text_of
+
+
 def make_engine():
     from engine.engine import Engine, Settings
     from engine.store import Store
@@ -93,8 +118,9 @@ def make_engine():
     asked = dict(setting("settings", {}))
     asked.setdefault("instructions", (lambda lane: config.resolve_path(file).read_text()) if file else "")
     asked.setdefault("send_from", (lambda lane: [folder(lane)]) if setting("send_files", False) else [])
-    return Engine(make_chat(), make_agent, Store(config.resolve_path(setting("db", "state/engine.db"))), Settings(secrets=secrets, **asked),
-                  router=make_router(), route=setting("router") in ("on", True))
+    store = Store(config.resolve_path(setting("db", "state/engine.db")))
+    return Engine(make_chat(), make_agent, store, Settings(secrets=secrets, **asked), hear=make_hear(),
+                  router=make_router(), route=setting("router") in ("on", True), routines=make_routines(store))
 
 
 async def run() -> None:
@@ -121,6 +147,18 @@ def status(path: Path) -> tuple[str, bool]:
     return "\n".join(lines), now - beat < 120
 
 
+def routines(path: Path) -> tuple[str, bool]:
+    from engine.routines import health, line
+    from engine.store import Store
+    if not setting("routines"):
+        return "engine.routines names no file", True
+    if not path.is_file():
+        return f"{path} is not there: it has never run", False
+    r = make_routines(Store(path))
+    found = [health(r.store, x) for x in r.plan.routines.values()]
+    return "\n".join([line(h) for h in found] + ([f"can't be read: {r.trouble}"] if r.trouble else [])) or "no routines", not r.trouble and not any(h.late for h in found)
+
+
 def main(argv: list[str]) -> int:
     os.umask(0o077)
     config.load_dotenv()
@@ -129,6 +167,10 @@ def main(argv: list[str]) -> int:
         text, alive = status(db)
         print(text)
         return 0 if alive else 1
+    if "--routines" in argv:
+        text, well = routines(db)
+        print(text)
+        return 0 if well else 1
     if "--release" in argv:
         from engine.store import Store
         print(f"{Store(db).do('UPDATE holds SET until=0')} released; the engine sees it within a minute")
@@ -137,7 +179,7 @@ def main(argv: list[str]) -> int:
         print("\n".join(f"- {w}" for w in wrong), file=sys.stderr)
         return 2
     if "--check" in argv:
-        print(json.dumps({k: setting(k) for k in ("chat", "agent", "model", "workspace", "permissions", "send_files", "router")}, indent=1))
+        print(json.dumps({k: setting(k) for k in ("chat", "agent", "model", "workspace", "permissions", "send_files", "router", "voice", "routines")}, indent=1))
         return 0
     from core.log import setup
     setup("engine")

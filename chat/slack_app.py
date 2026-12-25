@@ -6,6 +6,8 @@ Setup at https://api.slack.com/apps: switch on Socket Mode (gives the app token,
 switch on Interactivity and the events message.channels and message.groups, install the app (gives the bot token, xoxb-...),
 and invite it to the channel. Bot scopes: chat:write, channels:history, groups:history, files:read, files:write,
 reactions:write, users:read. Needs the extra: uv sync --extra slack
+For direct messages also the scope im:write (the bot writes to one person), and to hear them the event message.im with im:history, "Allow users
+to send messages" under App Home, and the DM's ID (D...) among the channels. After a new scope the app has to be installed again.
 
 Slack calls its events "best-effort", and none arrive while this computer sleeps. With `bookmarks` set (engine/ does it), every new
 connection and every CATCH_UP seconds the channels' history is read from the last known message on: what was missed arrives as a Message
@@ -303,6 +305,9 @@ class SlackChat(ChatApp):
             await self._call("reactions_add", channel=ref.place.channel, timestamp=ref.id, name=EMOJI.get(emoji, emoji.strip(":")))
         except ChatError:
             pass  # decoration
+
+    async def private(self, user_id):
+        return Place((await self._call("conversations_open", users=user_id))["channel"]["id"])
 
     async def open_thread(self, ref, title):
         return Place(ref.place.channel, ref.place.thread or ref.id)  # it begins with the first answer; it has no title
