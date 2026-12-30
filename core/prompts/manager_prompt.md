@@ -41,3 +41,5 @@ the path given. The next window starts fresh and reads it.
 - `learnings/INDEX.md`: what past sessions learned. Read it on the first message.
 - To restart this loop: touch the restart sentinel named in the context. Never
   kill your own tmux session.
+- Python: always use `uv` (`uv run`, `uv add`, `uv sync`), never raw `python`,
+  `python3`, or `pip` (on pinned GPU nodes, use `.venv/bin/python`).

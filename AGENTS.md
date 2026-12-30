@@ -25,6 +25,8 @@ allows an agent with a shell there. Don't choose these for them.
 Whatever has to go on working needs three answers in the same change: who owns it, how one sees that it works, and which routine looks (`features/routines.md`). Extend a
 routine before you add one. Say what you tested and what not, with what you saw, before you call it done.
 
+Python runs through `uv` (`uv run`, `uv add`, `uv sync`), never raw `python`, `python3`, or `pip` (exception: GPU nodes with a pinned torch/vLLM stack use `.venv/bin/python`, see `harnesses/deploy_agent/README.md`).
+
 ## Map
 | Where | What | State |
 |---|---|---|

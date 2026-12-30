@@ -47,7 +47,7 @@ Keep it short. No marketing, no "robust/seamless/leverage".
 
 ## Code
 
-- Python runs with `uv run`. Logging via `core.log.setup(...)` (loguru), never `print` for
+- Python always uses `uv` (`uv run`, `uv add`, `uv sync`) — never raw `python`, `python3`, or `pip` (exception: pinned GPU nodes use `.venv/bin/python`, see `harnesses/deploy_agent/README.md`). Logging via `core.log.setup(...)` (loguru), never `print` for
   operational output (CLI result output on stdout is fine).
 - Bash scripts: `set -u` (not `-e`) for daemons; source `core/lib.sh` for config and notify.
 - Every host, path, bot handle, chat ID and threshold comes from `config.yaml` / `.env`.
